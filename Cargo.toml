@@ -1,0 +1,25 @@
+[package]
+name = "chess-rs"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.87"
+description = "Ajedrez con motores MiniMax (alfa-beta) y Monte Carlo Tree Search, con interfaz en egui"
+license = "MIT"
+
+[dependencies]
+shakmaty = "0.29"
+eframe = { version = "0.32", default-features = false, features = ["default_fonts", "glow", "persistence", "wayland", "x11"] }
+egui_extras = { version = "0.32", features = ["svg"] }
+rand = "0.9"
+serde = { version = "1", features = ["derive"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

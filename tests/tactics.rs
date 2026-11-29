@@ -1,0 +1,146 @@
+use std::sync::atomic::AtomicBool;
+use std::time::{Duration, Instant};
+
+use chess_rs::alphabeta::MiniMaxEngine;
+use chess_rs::eval::{MATE_SCORE, evaluate_game};
+use chess_rs::game::{Game, GameStatus};
+use chess_rs::mcts::MctsEngine;
+use chess_rs::{Engine, Score};
+use shakmaty::fen::Fen;
+use shakmaty::uci::UciMove;
+use shakmaty::{CastlingMode, Chess, Color, Move, Position};
+
+const MATE_IN_ONE_WHITE: (&str, &str) = ("r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4", "h5f7");
+const MATE_IN_ONE_BLACK: (&str, &str) = ("rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2", "d8h4");
+/// Sacrificio de dama: 1. De8+ Txe8 2. Txe8# (unica solucion).
+const MATE_IN_TWO: (&str, &str) = ("r5k1/5ppp/8/8/8/8/4QPPP/4R1K1 w - - 0 1", "e2e8");
+const HANGING_QUEEN: (&str, &str) = ("rnb1kbnr/pppp1ppp/8/4p1q1/4P3/3P4/PPP2PPP/RNBQKBNR w KQkq - 0 3", "c1g5");
+/// Blancas ganadas: Df7 ahoga y Df8# da mate; el motor no debe ahogar.
+const AVOID_STALEMATE: &str = "7k/8/6K1/5Q2/8/8/8/8 w - - 0 1";
+const FOOLS_MATE: &str = "rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3";
+
+fn position(fen: &str) -> Chess {
+    Fen::from_ascii(fen.as_bytes()).unwrap().into_position(CastlingMode::Standard).unwrap()
+}
+
+fn uci(m: Move) -> String {
+    m.to_uci(CastlingMode::Standard).to_string()
+}
+
+fn best(engine: &mut dyn Engine, fen: &str, secs: f32) -> Move {
+    let game = Game::new(position(fen));
+    engine
+        .choose(&game.context(), Duration::from_secs_f32(secs), &AtomicBool::new(false), &mut |_| {})
+        .expect("hay jugadas legales")
+}
+
+fn engines() -> Vec<Box<dyn Engine>> {
+    vec![Box::new(MiniMaxEngine::new()), Box::new(MctsEngine::new())]
+}
+
+#[test]
+fn mate_in_one() {
+    for mut engine in engines() {
+        for (fen, answer) in [MATE_IN_ONE_WHITE, MATE_IN_ONE_BLACK] {
+            assert_eq!(uci(best(engine.as_mut(), fen, 0.5)), answer, "{}", engine.name());
+        }
+    }
+}
+
+#[test]
+fn mate_in_two() {
+    for mut engine in engines() {
+        assert_eq!(uci(best(engine.as_mut(), MATE_IN_TWO.0, 1.0)), MATE_IN_TWO.1, "{}", engine.name());
+    }
+}
+
+#[test]
+fn hanging_queen() {
+    for mut engine in engines() {
+        assert_eq!(uci(best(engine.as_mut(), HANGING_QUEEN.0, 0.5)), HANGING_QUEEN.1, "{}", engine.name());
+    }
+}
+
+#[test]
+fn avoid_stalemate() {
+    for mut engine in engines() {
+        let m = best(engine.as_mut(), AVOID_STALEMATE, 0.5);
+        let mut pos = position(AVOID_STALEMATE);
+        pos.play_unchecked(m);
+        assert!(!pos.is_stalemate(), "{} ahogo con {}", engine.name(), uci(m));
+        assert!(pos.is_checkmate(), "{} no vio el mate: {}", engine.name(), uci(m));
+    }
+}
+
+#[test]
+fn respects_time_limit() {
+    for mut engine in engines() {
+        let start = Instant::now();
+        best(engine.as_mut(), shakmaty::fen::Fen::default().to_string().as_str(), 0.3);
+        assert!(start.elapsed() < Duration::from_millis(600), "{} tardo {:?}", engine.name(), start.elapsed());
+    }
+}
+
+#[test]
+fn reports_mate_score() {
+    let mut engine = MiniMaxEngine::new();
+    let game = Game::new(position(MATE_IN_TWO.0));
+    let mut last = None;
+    engine.choose(&game.context(), Duration::from_secs(1), &AtomicBool::new(false), &mut |info| last = info.score);
+    assert_eq!(last, Some(Score::Mate(2)));
+}
+
+#[test]
+fn mcts_reuses_tree_across_moves() {
+    let mut engine = MctsEngine::new();
+    let mut game = Game::default();
+    let stop = AtomicBool::new(false);
+    for _ in 0..4 {
+        let m = engine.choose(&game.context(), Duration::from_millis(100), &stop, &mut |_| {}).unwrap();
+        assert!(game.play(m));
+    }
+}
+
+#[test]
+fn eval_detects_mate_for_both_colors() {
+    let pos = position(FOOLS_MATE);
+    assert_eq!(evaluate_game(&pos, Color::Black), MATE_SCORE);
+    assert_eq!(evaluate_game(&pos, Color::White), -MATE_SCORE);
+    assert_eq!(evaluate_game(&position("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1"), Color::White), 0);
+}
+
+/// Refleja una FEN verticalmente intercambiando colores (sin enroques ni al paso).
+fn mirror(fen: &str) -> String {
+    let parts: Vec<&str> = fen.split(' ').collect();
+    let board: Vec<String> = parts[0]
+        .split('/')
+        .rev()
+        .map(|rank| rank.chars().map(|c| if c.is_uppercase() { c.to_ascii_lowercase() } else { c.to_ascii_uppercase() }).collect())
+        .collect();
+    let turn = if parts[1] == "w" { "b" } else { "w" };
+    format!("{} {turn} - - 0 1", board.join("/"))
+}
+
+#[test]
+fn eval_is_symmetric() {
+    for fen in [
+        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w - - 0 1",
+        "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w - - 4 4",
+        "rnbqkbnr/ppp1pppp/8/3p4/2PP4/8/PP2PPPP/RNBQKBNR b - - 0 2",
+    ] {
+        let a = evaluate_game(&position(fen), Color::White);
+        let b = evaluate_game(&position(&mirror(fen)), Color::Black);
+        assert_eq!(a, b, "{fen}");
+    }
+}
+
+#[test]
+fn game_detects_threefold_repetition() {
+    let mut game = Game::default();
+    for uci_move in ["g1f3", "g8f6", "f3g1", "f6g8", "g1f3", "g8f6", "f3g1", "f6g8"] {
+        let m = UciMove::from_ascii(uci_move.as_bytes()).unwrap().to_move(game.current()).unwrap();
+        assert!(game.play(m));
+    }
+    assert_eq!(game.status(), GameStatus::Repetition);
+    assert_eq!(game.sans()[0], "Nf3");
+}
