@@ -15,6 +15,27 @@ const DELTA_MARGIN: i32 = 200;
 const TT_MAX_ENTRIES: usize = 4_000_000;
 /// Cada cuantos nodos se comprueba el reloj.
 const TIME_CHECK_INTERVAL: u64 = 2048;
+/// No se empieza un nivel si el tiempo restante no llega a esta fraccion de su costo estimado:
+/// no alcanzaria ni para terminar de analizar la mejor jugada anterior, asi que no aportaria nada.
+const MIN_USEFUL_FRACTION: f64 = 0.4;
+/// Limites del factor de crecimiento estimado entre un nivel y el siguiente. Medido en varias
+/// posiciones: mediana ~2.4, pero con saltos aislados de hasta ~9 (efecto par/impar, tabla de transposicion).
+const MIN_GROWTH: f64 = 1.5;
+const MAX_GROWTH: f64 = 5.0;
+/// Crecimientos recientes que se promedian para la estimacion.
+const GROWTH_WINDOW: usize = 3;
+/// Por debajo de esta duracion el tiempo de un nivel es demasiado ruidoso para estimar.
+const MIN_MEASURABLE: Duration = Duration::from_millis(2);
+
+/// Resultado de una iteracion en la raiz.
+enum Iteration {
+    /// Se analizaron todas las jugadas.
+    Complete(i32, Move),
+    /// Se acabo el tiempo, pero una jugada ya analizada supera a la mejor de la iteracion anterior.
+    Partial(i32, Move),
+    /// Se acabo el tiempo sin informacion util.
+    Aborted,
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Bound {
@@ -29,6 +50,21 @@ struct TtEntry {
     score: i32,
     bound: Bound,
     best: Option<Move>,
+}
+
+/// Crecimiento esperado del costo del siguiente nivel a partir de los tiempos de los anteriores.
+fn estimate_growth(times: &[Duration]) -> f64 {
+    let ratios: Vec<f64> = times
+        .windows(2)
+        .filter(|w| w[0] >= MIN_MEASURABLE)
+        .map(|w| (w[1].as_secs_f64() / w[0].as_secs_f64()).clamp(MIN_GROWTH, MAX_GROWTH))
+        .collect();
+    let recent = &ratios[ratios.len().saturating_sub(GROWTH_WINDOW)..];
+    if recent.is_empty() {
+        return MAX_GROWTH;
+    }
+    let log_mean = recent.iter().map(|r| r.ln()).sum::<f64>() / recent.len() as f64;
+    log_mean.exp()
 }
 
 /// Valor de ordenacion MVV-LVA (victima mas valiosa, atacante menos valioso).
@@ -115,30 +151,43 @@ impl AlphaBeta {
             self.tt.clear();
         }
 
+        let mut iteration_times: Vec<Duration> = Vec::new();
         for depth in 1..MAX_PLY as i32 {
-            let Some((score, mv)) = self.root(pos, depth, best, stop) else {
-                break;
+            let iteration_start = Instant::now();
+            let (score, mv, complete) = match self.root(pos, depth, best, stop) {
+                Iteration::Complete(score, mv) => (score, mv, true),
+                Iteration::Partial(score, mv) => (score, mv, false),
+                Iteration::Aborted => break,
             };
             best = mv;
             report(SearchInfo {
-                depth: Some(depth as u32),
+                depth: Some(if complete { depth } else { depth - 1 } as u32),
                 iterations: None,
                 nodes: self.nodes,
                 score: Some(Score::from_internal(score)),
                 best: Some(best),
                 elapsed: start.elapsed(),
             });
-            // un mate encontrado no mejora con mas profundidad; y la siguiente
-            // iteracion tarda varias veces mas, asi que probablemente no terminaria
-            if score.abs() >= MATE_THRESHOLD || start.elapsed() > limit.mul_f32(0.55) {
+            // un mate encontrado no mejora con mas profundidad
+            if !complete || score.abs() >= MATE_THRESHOLD {
+                break;
+            }
+
+            // cada nivel cuesta varias veces mas que el anterior: se estima el siguiente con la
+            // media geometrica de los crecimientos recientes
+            let this_iteration = iteration_start.elapsed();
+            iteration_times.push(this_iteration);
+            let estimate = this_iteration.mul_f64(estimate_growth(&iteration_times));
+            let remaining = limit.saturating_sub(start.elapsed());
+            if remaining < estimate.mul_f64(MIN_USEFUL_FRACTION) {
                 break;
             }
         }
         Some(best)
     }
 
-    /// Una iteracion en la raiz. Devuelve `None` si se agoto el tiempo.
-    fn root(&mut self, pos: &Chess, depth: i32, first: Move, stop: &AtomicBool) -> Option<(i32, Move)> {
+    /// Una iteracion en la raiz. La mejor jugada de la iteracion anterior se analiza primero.
+    fn root(&mut self, pos: &Chess, depth: i32, first: Move, stop: &AtomicBool) -> Iteration {
         let mut moves = self.ordered_moves(pos, Some(first), 0);
         // la mejor jugada de la iteracion anterior va siempre primero
         if let Some(i) = moves.iter().position(|m| *m == first) {
@@ -148,21 +197,23 @@ impl AlphaBeta {
         let h = hash(pos);
         let (mut alpha, beta) = (-INF, INF);
         let mut best = first;
-        for m in moves {
+        for (i, m) in moves.into_iter().enumerate() {
             let mut child = pos.clone();
             child.play_unchecked(m);
             self.path.push(h);
             let score = -self.negamax(&child, depth - 1, -beta, -alpha, 1, stop);
             self.path.pop();
             if self.stopped {
-                return None;
+                // las jugadas ya terminadas tienen valores exactos a esta profundidad: si alguna
+                // supera a la primera (la mejor de la iteracion anterior), es mejor que ella
+                return if i > 0 && best != first { Iteration::Partial(alpha, best) } else { Iteration::Aborted };
             }
             if score > alpha {
                 alpha = score;
                 best = m;
             }
         }
-        Some((alpha, best))
+        Iteration::Complete(alpha, best)
     }
 
     fn check_time(&mut self, stop: &AtomicBool) {
