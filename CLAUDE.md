@@ -29,9 +29,14 @@ A library (`src/lib.rs`) plus two binaries: the interface (`src/main.rs` + `src/
   - `root_scores` is bounded by nodes, time and depth: without those limits it could hang.
 - `mcts.rs`: node arena (`Vec<Node>`). Each expansion evaluates **all** children with quiescence. PUCT priors, mate solver, implicit minimax backups, tree reuse between moves.
   - Levels: iteration limit plus a temperature for the final choice.
+- `alphabeta.rs` also has the multi-line analysis (`analyze`: best move, then the best excluding it…) and `pv_from_tt`, used by the live analysis, the review and the puzzle generator.
+- `review.rs`: grades every move by the drop in winning chances (lichess formula and thresholds), plus accuracy and ACPL per side.
+- `puzzle.rs`: puzzle format (`FEN;UCI solution;theme`), move checking (any mate is accepted as the last move) and the bundled collection (`assets/puzzles.txt`, `include_str!`).
 - `game.rs`: positions, SAN, hashes and `GameStatus` (mate, stalemate, insufficient material, 50 moves, threefold repetition).
 - `pgn.rs`: lenient PGN reading (comments, variations, NAGs, castling with zeros) and FEN; PGN writing.
 - `ui/app.rs`: `Setup`/`Playing` phases, engines on threads, clock, hints (own full-strength engine), PGN/FEN and persistent settings (`Settings` with `#[serde(default)]`).
+- `ui/app/` (submodules of `app.rs`, so they can use its private fields): `review.rs` (review job and board annotations), `analysis.rs` (live analysis thread, paused while an engine thinks and off in puzzles), `puzzles.rs` (puzzle mode; the game in Play mode is stashed and restored).
+- `ui/sound.rs`: sounds synthesised as WAV in the temp folder and played with `afplay`/`paplay`/`aplay`; no audio crate (they would need downloading and system libraries). `ui/review_view.rs`: evaluation graph and review summary.
 - `ui/board.rs`: board drawing and interaction (click or drag, promotion, castling, arrows, animations).
 - `ui/i18n.rs`: interface translations (English and Spanish). See *i18n* below.
 - `ui/native_menu.rs` (macOS only): native menu bar with `muda`.
@@ -73,6 +78,7 @@ A library (`src/lib.rs`) plus two binaries: the interface (`src/main.rs` + `src/
   - Use random openings (`--random-plies`) and alternate colors.
   - With fewer than ~16 games there is a lot of noise.
 - Engine-vs-itself games exaggerate differences.
+- **Puzzles:** after regenerating them with `make_puzzles`, run `verify_puzzles` (Stockfish) and remove the reported ones: a puzzle where another move also wins is unfair.
 - Discarded experiments (do not repeat them without a new idea):
   - **MCTS with lazy evaluation** (heuristic priors and only the leaf evaluated with quiescence): ~90× more iterations, but only 9–16 % against full expansion.
   - **MCTS root parallelization** (one tree per thread with noise in the priors): 25 % against a single thread.

@@ -1,5 +1,9 @@
 //! Main application: control panel, board and background engines.
 
+mod analysis;
+mod puzzles;
+mod review;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
@@ -19,6 +23,11 @@ use shakmaty::{Color, Move, Piece, Position, Role};
 
 use super::board::{self, BoardOptions, BoardState, BoardTheme};
 use super::i18n::{Language, Tr};
+use super::review_view::judgement_color;
+use super::sound::{Sound, Sounds};
+use analysis::{ANALYSIS_ARROW, LiveAnalysis};
+use puzzles::PuzzleState;
+use review::{ReviewJob, ReviewState};
 #[cfg(target_os = "macos")]
 use super::native_menu::{MenuAction, MenuState, NativeMenu};
 
@@ -36,6 +45,8 @@ const APP_BG: Color32 = Color32::from_rgb(22, 23, 27);
 const MUTED: Color32 = Color32::from_rgb(150, 154, 165);
 const HINT_ARROW: Color32 = Color32::from_rgba_premultiplied(40, 150, 70, 200);
 const ENGINE_ARROW: Color32 = Color32::from_rgba_premultiplied(40, 100, 170, 170);
+/// Storage key of the game in progress, restored when the app opens again.
+const SAVED_GAME_KEY: &str = "saved_game";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 enum TimeMode {
@@ -68,6 +79,12 @@ struct Settings {
     show_engine_arrow: bool,
     /// Interface language (`None` until detected from the system).
     language: Option<Language>,
+    sound: bool,
+    show_analysis: bool,
+    /// Puzzle to show when entering puzzle mode.
+    puzzle_index: usize,
+    puzzles_solved: u32,
+    puzzles_failed: u32,
 }
 
 impl Default for Settings {
@@ -90,8 +107,26 @@ impl Default for Settings {
             show_eval_bar: true,
             show_engine_arrow: false,
             language: None,
+            sound: true,
+            show_analysis: false,
+            puzzle_index: 0,
+            puzzles_solved: 0,
+            puzzles_failed: 0,
         }
     }
+}
+
+/// Game in progress saved between sessions.
+#[derive(Serialize, Deserialize)]
+struct SavedGame {
+    pgn: String,
+    clock_ms: [u64; 2],
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Play,
+    Puzzles,
 }
 
 impl Settings {
@@ -244,6 +279,14 @@ pub struct ChessApp {
     io: IoDialog,
     /// Window title currently shown (it follows the language).
     title: String,
+    mode: Mode,
+    sounds: Sounds,
+    review: Option<ReviewState>,
+    review_job: Option<ReviewJob>,
+    analysis: LiveAnalysis,
+    puzzles: PuzzleState,
+    /// The clock was restored from a saved game: starting must not reset it.
+    clock_restored: bool,
     /// Native menu bar (macOS); elsewhere the menus are drawn inside the window.
     #[cfg(target_os = "macos")]
     native_menu: Option<NativeMenu>,
@@ -370,6 +413,13 @@ impl ChessApp {
             hint_engine: Arc::new(Mutex::new(Box::new(MiniMaxEngine::new()))),
             io: IoDialog::default(),
             title: String::new(),
+            mode: Mode::Play,
+            sounds: Sounds::new(),
+            review: None,
+            review_job: None,
+            analysis: LiveAnalysis::default(),
+            puzzles: PuzzleState::default(),
+            clock_restored: false,
             #[cfg(target_os = "macos")]
             native_menu: None,
             error: None,
@@ -377,6 +427,9 @@ impl ChessApp {
             scroll_moves: false,
         };
         app.new_game();
+        if let Some(saved) = cc.storage.and_then(|s| eframe::get_value::<SavedGame>(s, SAVED_GAME_KEY)) {
+            app.restore_game(saved);
+        }
         #[cfg(target_os = "macos")]
         {
             app.native_menu = Some(NativeMenu::install(&cc.egui_ctx, app.menu_state()));
@@ -395,6 +448,26 @@ impl ChessApp {
             job.stop.store(true, Ordering::Relaxed);
         }
         self.hint = None;
+    }
+
+    /// Restores the game saved by the previous session, if it was not over.
+    fn restore_game(&mut self, saved: SavedGame) {
+        let Ok(game) = pgn::read_game(&saved.pgn) else { return };
+        if game.ply() == 0 || game.status().is_over() {
+            return;
+        }
+        let plies = game.ply();
+        self.load_game(game);
+        let remaining = saved.clock_ms.map(Duration::from_millis);
+        self.clock = Clock { remaining, history: vec![remaining; plies + 1], last_tick: None };
+        self.clock_restored = !remaining.iter().any(Duration::is_zero);
+        self.notice = Some(self.settings.tr().game_restored().into());
+    }
+
+    fn sounds_play(&self, sound: Sound) {
+        if self.settings.sound {
+            self.sounds.play(sound);
+        }
     }
 
     fn create_engine(&mut self, color: Color) {
@@ -420,6 +493,8 @@ impl ChessApp {
     fn load_game(&mut self, game: Game) {
         self.cancel_job();
         self.cancel_hint();
+        self.cancel_review();
+        self.clock_restored = false;
         self.clock = Clock::new(self.settings.clock_base(), game.ply());
         self.game = game;
         self.phase = Phase::Setup;
@@ -437,7 +512,7 @@ impl ChessApp {
 
     fn start_game(&mut self) {
         // the clock is configured during setup: the game starts from the chosen time
-        if self.game.ply() == 0 || self.settings.time_mode == TimeMode::Clock {
+        if self.game.ply() == 0 || (self.settings.time_mode == TimeMode::Clock && !self.clock_restored) {
             self.clock = Clock::new(self.settings.clock_base(), self.game.ply());
         }
         self.phase = Phase::Playing;
@@ -474,7 +549,8 @@ impl ChessApp {
 
     fn clock_running(&self) -> bool {
         // the pause between moves is for watching the board: it does not count on the engine's clock
-        self.phase == Phase::Playing
+        self.mode == Mode::Play
+            && self.phase == Phase::Playing
             && self.settings.time_mode == TimeMode::Clock
             && !self.paused
             && self.ending().is_none()
@@ -541,6 +617,16 @@ impl ChessApp {
             if animate {
                 self.board.animate(m);
             }
+            let sound = if self.mode == Mode::Play && self.ending().is_some() {
+                Sound::GameEnd
+            } else if self.game.current().is_check() {
+                Sound::Check
+            } else if m.is_capture() {
+                Sound::Capture
+            } else {
+                Sound::Move
+            };
+            self.sounds_play(sound);
             self.cancel_hint();
             self.last_move_at = Instant::now();
             self.scroll_moves = true;
@@ -549,7 +635,7 @@ impl ChessApp {
 
     /// Starts the engine whose turn it is on another thread, if appropriate.
     fn maybe_start_engine(&mut self, ctx: &egui::Context) {
-        if self.phase != Phase::Playing || self.job.is_some() || self.paused || self.ending().is_some() {
+        if self.mode != Mode::Play || self.phase != Phase::Playing || self.job.is_some() || self.paused || self.ending().is_some() {
             return;
         }
         let color = self.game.current().turn();
@@ -674,6 +760,15 @@ impl ChessApp {
         if end {
             self.view_ply = None;
         }
+        if self.mode == Mode::Puzzles {
+            if hint {
+                self.puzzle_hint();
+            }
+            if flip {
+                self.settings.flipped = !self.settings.flipped;
+            }
+            return;
+        }
         if undo {
             self.undo();
         }
@@ -696,16 +791,50 @@ impl ChessApp {
             ui.label(RichText::new(self.settings.tr().app_title()).size(24.0).strong().color(Color32::WHITE));
         });
         ui.add_space(8.0);
+        self.mode_switch(ui);
+        ui.add_space(8.0);
 
+        if self.mode == Mode::Puzzles {
+            self.puzzle_card(ui);
+            ui.add_space(8.0);
+            self.moves_card(ui);
+            return;
+        }
         self.status_card(ui);
         ui.add_space(8.0);
-        self.players_card(ui);
-        ui.add_space(8.0);
-        self.time_card(ui);
+        // with a finished game the review replaces the settings, which are not needed anymore
+        if self.wants_review_card() {
+            self.review_card(ui);
+        } else {
+            self.players_card(ui);
+            ui.add_space(8.0);
+            self.time_card(ui);
+        }
         ui.add_space(8.0);
         self.controls(ui);
         ui.add_space(8.0);
+        if self.settings.show_analysis {
+            self.analysis_card(ui);
+            ui.add_space(8.0);
+        }
         self.moves_card(ui);
+    }
+
+    fn mode_switch(&mut self, ui: &mut Ui) {
+        let tr = self.settings.tr();
+        let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
+        ui.horizontal(|ui| {
+            for (mode, text) in [(Mode::Play, tr.mode_play()), (Mode::Puzzles, tr.mode_puzzles())] {
+                let selected = self.mode == mode;
+                let button = egui::Button::selectable(selected, RichText::new(text).size(14.5).strong()).min_size(vec2(width, 32.0));
+                if ui.add(button).clicked() && !selected {
+                    match mode {
+                        Mode::Play => self.leave_puzzles(),
+                        Mode::Puzzles => self.enter_puzzles(),
+                    }
+                }
+            }
+        });
     }
 
     fn status_card(&mut self, ui: &mut Ui) {
@@ -828,7 +957,7 @@ impl ChessApp {
                         ui.add(egui::Slider::new(&mut self.settings.clock_max_move, 0.2..=120.0).logarithmic(true).suffix(tr.seconds_suffix()).max_decimals(1))
                             .on_hover_text(tr.engine_max_move_help());
                     }
-                    if setup {
+                    if setup && !self.clock_restored {
                         self.clock = Clock::new(self.settings.clock_base(), self.game.ply());
                     }
                 }
@@ -914,6 +1043,8 @@ impl ChessApp {
             ui.add_space(4.0);
 
             let sans = self.game.sans().to_vec();
+            // move judgements, when the game has been reviewed
+            let review: Option<Vec<Option<chess_rs::review::Judgement>>> = self.current_review().map(|r| r.moves.iter().map(|m| m.judgement).collect());
             let current = self.view_ply.unwrap_or(sans.len());
             // if the game starts with Black to move, the first move goes in the right column
             let offset = usize::from(self.game.start().turn() == Color::Black);
@@ -933,7 +1064,11 @@ impl ChessApp {
                                 continue;
                             };
                             let ply = i + 1;
-                            let text = RichText::new(&sans[i]).monospace().size(14.5);
+                            let judgement = review.as_ref().and_then(|r| r.get(i).copied().flatten());
+                            let text = match judgement {
+                                Some(j) => RichText::new(format!("{}{}", sans[i], j.symbol())).monospace().size(14.5).color(judgement_color(j)),
+                                None => RichText::new(&sans[i]).monospace().size(14.5),
+                            };
                             let response = ui.add_sized(vec2(84.0, 20.0), egui::Button::selectable(ply == current, text));
                             if response.clicked() {
                                 self.view_ply = (ply < sans.len()).then_some(ply);
@@ -992,7 +1127,12 @@ impl ChessApp {
         let total = vec2(size + bar_w + gap, size + 2.0 * line_h + 2.0 * gap);
         let origin = area.center() - total / 2.0;
 
-        let (top, bottom) = if self.settings.flipped { (Color::White, Color::Black) } else { (Color::Black, Color::White) };
+        // in puzzles the solver's side is at the bottom (the flip key inverts it)
+        let flipped = match self.puzzle_solver() {
+            Some(solver) if self.mode == Mode::Puzzles => (solver == Color::Black) != self.settings.flipped,
+            _ => self.settings.flipped,
+        };
+        let (top, bottom) = if flipped { (Color::White, Color::Black) } else { (Color::Black, Color::White) };
         let board_rect = egui::Rect::from_min_size(origin + vec2(bar_w + gap, line_h + gap), Vec2::splat(size));
 
         let top_rect = egui::Rect::from_min_size(origin + vec2(bar_w + gap, 0.0), vec2(size, line_h));
@@ -1002,7 +1142,9 @@ impl ChessApp {
 
         if self.settings.show_eval_bar {
             let bar = egui::Rect::from_min_size(egui::pos2(origin.x, board_rect.top()), vec2(bar_w, size));
-            eval_bar(ui, bar, self.eval, self.settings.flipped);
+            // no evaluation in puzzles: it would give the answer away
+            let eval = if self.mode == Mode::Puzzles { None } else { self.eval };
+            eval_bar(ui, bar, eval, flipped);
         }
 
         // board shadow
@@ -1014,9 +1156,17 @@ impl ChessApp {
         let last_move = ply.checked_sub(1).map(|i| self.game.moves()[i]);
         let ending = self.ending();
         let playing = live && self.phase == Phase::Playing && ending.is_none();
-        let human = Color::ALL.into_iter().find(|&c| self.settings.player(c) == PlayerKind::Human && c == pos.turn());
+        let human = match self.mode {
+            Mode::Play => Color::ALL.into_iter().find(|&c| self.settings.player(c) == PlayerKind::Human && c == pos.turn()),
+            Mode::Puzzles => self.puzzle_solver().filter(|&c| c == pos.turn() && self.puzzle_accepts_moves()),
+        };
+        let playing = playing || (self.mode == Mode::Puzzles && live);
 
-        let mut arrows = Vec::new();
+        let (mut arrows, review_label) = if self.mode == Mode::Play { self.review_annotation(ply) } else { (Vec::new(), None) };
+        arrows.extend(self.puzzle_arrows());
+        if let Some(best) = self.analysis_arrow() {
+            arrows.push((best, ANALYSIS_ARROW));
+        }
         if let Some(hint) = self.hint.as_ref().filter(|h| live && h.ply == self.game.ply()) {
             arrows.push((hint.mv, HINT_ARROW));
         }
@@ -1027,7 +1177,7 @@ impl ChessApp {
         }
 
         let opts = BoardOptions {
-            flipped: self.settings.flipped,
+            flipped,
             theme: self.settings.theme,
             show_coordinates: self.settings.show_coordinates,
             show_legal_moves: self.settings.show_legal_moves,
@@ -1035,9 +1185,22 @@ impl ChessApp {
             arrows,
         };
         if let Some(m) = board::show(ui, board_rect, &pos, last_move, &opts, &mut self.board) {
-            self.play_move(m, false);
+            match self.mode {
+                Mode::Play => self.play_move(m, false),
+                Mode::Puzzles => self.puzzle_move(m),
+            }
         }
 
+        if let Some(text) = review_label {
+            let galley = ui.painter().layout_no_wrap(text, FontId::proportional(13.5), Color32::WHITE);
+            let label = egui::Rect::from_min_size(board_rect.left_bottom() + vec2(8.0, -36.0), galley.size() + vec2(16.0, 10.0));
+            ui.painter().rect_filled(label, CornerRadius::same(6), Color32::from_black_alpha(190));
+            ui.painter().galley(label.min + vec2(8.0, 5.0), galley, Color32::WHITE);
+        }
+
+        if self.mode == Mode::Puzzles {
+            return;
+        }
         if !live {
             let label = egui::Rect::from_min_size(board_rect.left_top() + vec2(8.0, 8.0), vec2(170.0, 26.0));
             ui.painter().rect_filled(label, CornerRadius::same(6), Color32::from_black_alpha(170));
@@ -1112,8 +1275,15 @@ impl ChessApp {
                 ui.checkbox(&mut self.settings.show_legal_moves, tr.show_legal_moves());
                 ui.checkbox(&mut self.settings.show_eval_bar, tr.eval_bar());
                 ui.checkbox(&mut self.settings.show_engine_arrow, tr.engine_arrow());
+                ui.checkbox(&mut self.settings.show_analysis, tr.live_analysis());
+                ui.checkbox(&mut self.settings.sound, tr.sounds());
             });
             ui.menu_button(tr.game_menu(), |ui| {
+                if ui.add_enabled(self.game.ply() > 0 && self.mode == Mode::Play, egui::Button::new(tr.menu_review())).clicked() {
+                    self.start_review(ui.ctx());
+                    ui.close();
+                }
+                ui.separator();
                 if ui.button(tr.copy_fen()).clicked() {
                     self.copy_fen(ui.ctx());
                     ui.close();
@@ -1170,13 +1340,34 @@ impl ChessApp {
             legal_moves: self.settings.show_legal_moves,
             eval_bar: self.settings.show_eval_bar,
             engine_arrow: self.settings.show_engine_arrow,
+            analysis: self.settings.show_analysis,
+            sound: self.settings.sound,
+            puzzles: self.mode == Mode::Puzzles,
         }
     }
 
     /// Runs what the user asked for from the native menu bar.
     #[cfg(target_os = "macos")]
     fn run_menu_action(&mut self, action: MenuAction, ctx: &egui::Context) {
+        // game actions do not apply while solving puzzles
+        let game_action = matches!(
+            action,
+            MenuAction::NewGame | MenuAction::Start | MenuAction::Undo | MenuAction::Hint | MenuAction::TogglePause | MenuAction::ReviewGame
+        );
+        if game_action && self.mode == Mode::Puzzles {
+            if action == MenuAction::Hint {
+                self.puzzle_hint();
+            }
+            return;
+        }
         match action {
+            MenuAction::ReviewGame => self.start_review(ctx),
+            MenuAction::TogglePuzzles => match self.mode {
+                Mode::Play => self.enter_puzzles(),
+                Mode::Puzzles => self.leave_puzzles(),
+            },
+            MenuAction::ToggleAnalysis => self.settings.show_analysis ^= true,
+            MenuAction::ToggleSound => self.settings.sound ^= true,
             MenuAction::NewGame => self.new_game(),
             MenuAction::Start => {
                 if self.phase == Phase::Setup && self.ending().is_none() {
@@ -1358,9 +1549,12 @@ impl eframe::App for ChessApp {
         self.tick_clock();
         self.poll_engine();
         self.poll_hint();
+        self.poll_review();
         self.handle_keys(ctx);
         self.maybe_start_engine(ctx);
-        if self.job.is_some() || self.hint_job.is_some() || self.clock_running() {
+        self.update_puzzle(ctx);
+        self.update_analysis(ctx);
+        if self.job.is_some() || self.hint_job.is_some() || self.review_job.is_some() || self.clock_running() {
             // refreshes the "thinking" timer and the clock
             ctx.request_repaint_after(Duration::from_millis(100));
         }
@@ -1369,7 +1563,10 @@ impl eframe::App for ChessApp {
             .exact_width(360.0)
             .resizable(false)
             .frame(Frame::new().fill(PANEL_BG).inner_margin(Margin::same(14)))
-            .show(ctx, |ui| self.side_panel(ui));
+            .show(ctx, |ui| {
+                // the cards can be taller than the window: the whole panel scrolls
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.side_panel(ui));
+            });
 
         egui::CentralPanel::default()
             .frame(Frame::new().fill(APP_BG).inner_margin(Margin::same(18)))
@@ -1405,5 +1602,9 @@ impl eframe::App for ChessApp {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, eframe::APP_KEY, &self.settings);
+        // the game in progress (the one in Play mode, even while solving puzzles)
+        let (game, clock) = self.play_game();
+        let saved = SavedGame { pgn: pgn::write_pgn(game, &PgnHeaders { white: "", black: "", date: "", result: "*" }), clock_ms: clock.remaining.map(|d| d.as_millis() as u64) };
+        eframe::set_value(storage, SAVED_GAME_KEY, &saved);
     }
 }

@@ -5,6 +5,11 @@ Notable changes to the project. The format is based on [Keep a Changelog](https:
 ## [Unreleased]
 
 ### Added
+- **Game review:** evaluation graph, inaccuracies/mistakes/blunders graded by the drop in winning chances (lichess formula) with the best alternative on the board, and accuracy and ACPL per side. New `review` module.
+- **Live analysis** with the three best lines (multi-PV) of the position on the board; it pauses while an engine thinks. `AlphaBeta::analyze` and `pv_from_tt` in the library.
+- **Puzzle mode** with 119 puzzles (mates in 1–3, material wins) generated with our engine (`examples/make_puzzles.rs`) and confirmed by Stockfish (`examples/verify_puzzles.rs`). Hints, solution, retry and saved statistics. New `puzzle` module.
+- **Sounds** (move, capture, check, end of game, puzzle right/wrong), synthesised as WAV and played with the system player, with no audio dependency.
+- **The game in progress is saved** and restored, with its clocks, when the app opens again.
 - **Native macOS menu bar** (Game, View, Window) with keyboard shortcuts. On Linux the menus stay inside the window.
 - **Application icon** (`assets/icon.svg`: Cburnett knight on a wooden board) for the window, the Dock and the launcher. The `make_icon` example renders the PNGs.
 - **Packaging:** `scripts/bundle-macos.sh` builds `Chess.app` (Info.plist, `.icns`, ad-hoc signature) and `scripts/install-linux.sh` installs the binary, the icons and a `.desktop` entry.

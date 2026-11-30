@@ -102,6 +102,25 @@ fn from_tt(score: i32, ply: usize) -> i32 {
     }
 }
 
+/// Maximum length of a principal variation rebuilt from the transposition table.
+const MAX_PV_LENGTH: usize = 12;
+
+/// One analysed line: the moves (principal variation) and its score for the side to move.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Line {
+    pub moves: Vec<Move>,
+    pub score: Score,
+}
+
+/// Result of a multi-line analysis at a completed depth.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Analysis {
+    pub depth: u32,
+    /// Best line first.
+    pub lines: Vec<Line>,
+    pub nodes: u64,
+}
+
 /// Static evaluation function: centipawns from the side to move's point of view.
 pub type EvalFn = fn(&Chess) -> i32;
 
@@ -441,6 +460,114 @@ impl AlphaBeta {
             scores.push((m, score));
         }
         Some(scores)
+    }
+
+    /// Multi-line analysis (multi-PV) with iterative deepening: at each depth it finds the best
+    /// move, then the best one excluding it, and so on up to `lines`. `report` is called after
+    /// every completed depth; the last complete analysis is returned.
+    pub fn analyze(
+        &mut self,
+        pos: &Chess,
+        history: &[u64],
+        lines: usize,
+        limit: Duration,
+        stop: &AtomicBool,
+        report: &mut dyn FnMut(&Analysis),
+    ) -> Option<Analysis> {
+        let legal = pos.legal_moves();
+        if legal.is_empty() || lines == 0 {
+            return None;
+        }
+        let lines = lines.min(legal.len());
+        self.deadline = Some(Instant::now() + limit);
+        self.stopped = false;
+        self.nodes = 0;
+        self.max_nodes = u64::MAX;
+        self.killers = [[None; 2]; MAX_PLY];
+        self.path = history.to_vec();
+        if self.tt.len() > TT_MAX_ENTRIES {
+            self.tt.clear();
+        }
+
+        let mut last = None;
+        // best moves of the previous depth, tried first at the next one
+        let mut previous: Vec<Move> = Vec::new();
+        for depth in 1..MAX_PLY as i32 {
+            let mut found: Vec<(Move, i32)> = Vec::new();
+            for k in 0..lines {
+                let excluded: Vec<Move> = found.iter().map(|&(m, _)| m).collect();
+                let Some(result) = self.root_excluding(pos, depth, &excluded, previous.get(k).copied(), stop) else {
+                    return last;
+                };
+                found.push(result);
+            }
+            previous = found.iter().map(|&(m, _)| m).collect();
+            let analysis = Analysis {
+                depth: depth as u32,
+                lines: found
+                    .iter()
+                    .map(|&(m, score)| {
+                        let mut child = pos.clone();
+                        child.play_unchecked(m);
+                        let mut moves = vec![m];
+                        moves.extend(self.pv_from_tt(&child, MAX_PV_LENGTH - 1));
+                        Line { moves, score: Score::from_internal(score) }
+                    })
+                    .collect(),
+                nodes: self.nodes,
+            };
+            report(&analysis);
+            let mate_found = found.first().is_some_and(|&(_, s)| s.abs() >= MATE_THRESHOLD);
+            last = Some(analysis);
+            if mate_found && lines == 1 {
+                break;
+            }
+        }
+        last
+    }
+
+    /// Best move at the root ignoring `excluded`, with a full window. `None` if time ran out.
+    fn root_excluding(&mut self, pos: &Chess, depth: i32, excluded: &[Move], first: Option<Move>, stop: &AtomicBool) -> Option<(Move, i32)> {
+        let mut moves: Vec<Move> = self.ordered_moves(pos, first, 0).into_iter().filter(|m| !excluded.contains(m)).collect();
+        if let Some(i) = first.and_then(|f| moves.iter().position(|m| *m == f)) {
+            moves[..=i].rotate_right(1);
+        }
+        let h = hash(pos);
+        let mut best: Option<(Move, i32)> = None;
+        for m in moves {
+            let alpha = best.map_or(-INF, |(_, s)| s);
+            let mut child = pos.clone();
+            child.play_unchecked(m);
+            self.path.push(h);
+            let score = -self.negamax(&child, depth - 1, -INF, -alpha, 1, stop);
+            self.path.pop();
+            if self.stopped {
+                return None;
+            }
+            if best.is_none_or(|(_, s)| score > s) {
+                best = Some((m, score));
+            }
+        }
+        best
+    }
+
+    /// Principal variation from `pos`, following the best moves stored in the transposition table.
+    pub fn pv_from_tt(&self, pos: &Chess, max_len: usize) -> Vec<Move> {
+        let mut pv = Vec::new();
+        let mut pos = pos.clone();
+        let mut seen = vec![hash(&pos)];
+        while pv.len() < max_len {
+            let Some(m) = self.tt.get(&hash(&pos)).and_then(|e| e.best).filter(|&m| pos.is_legal(m)) else { break };
+            pos.play_unchecked(m);
+            let h = hash(&pos);
+            // a repetition would loop forever
+            if seen.contains(&h) {
+                break;
+            }
+            seen.push(h);
+            pv.push(m);
+        }
+        pv
     }
 
     /// Quiescence search evaluation with no time limit (used by MCTS).

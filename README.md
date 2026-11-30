@@ -39,8 +39,13 @@ cargo run --release
 - **Engines only:** a configurable *pause between moves* (1 s by default) lets you follow the game; the pause does not count on the clock.
 - **Hints:** the 💡 button (or `H`) draws an arrow with the best move. Optionally, a blue arrow shows the move the engine is considering (Options).
 - **Game (📄):** copy the FEN of the position, copy or save the game as PGN (in `~/Documents/chess-rs/`) and load a pasted FEN or PGN.
+- **Game review:** when a game ends (or from the *Game* menu), every position is analysed: an evaluation graph (click it to jump to a move), inaccuracies `?!`, mistakes `?` and blunders `??` marked in the move list with the best alternative shown on the board, and the accuracy and average centipawn loss of each side. Moves are graded by the drop in winning chances, as lichess does.
+- **Live analysis:** the three best lines with their evaluation for the position on the board (Options). It pauses while an engine is thinking, so it does not take CPU from it.
+- **Puzzles (🧩):** 119 tactical puzzles (mates in 1–3 and material wins) with hints, solution, retry and statistics. They were generated with our own engine and every one is confirmed by Stockfish.
+- **Sounds** for moves, captures, check, end of game and puzzles (they can be turned off in Options). They are synthesised by the app and played with the system player (`afplay`, `paplay` or `aplay`).
+- **The game in progress is kept:** when the app opens again it is restored, with the clocks, ready to continue.
 - **Move list:** click a move to review that position.
-- **Options (⚙):** language (English or Spanish), board theme, coordinates, legal moves, evaluation bar and engine arrow.
+- **Options (⚙):** language (English or Spanish), board theme, coordinates, legal moves, evaluation bar, engine arrow, live analysis and sounds.
 - **Language:** the first time, the system language is used; settings saved by a version older than the translations keep Spanish, which was the only language then.
 - **Shortcuts:** `←`/`→` navigate, `↑`/`↓` first/last, `F` flip, `H` hint, `Ctrl+Z` undo, `Ctrl+N` new game.
 
@@ -48,7 +53,7 @@ The engines think on another thread, so the window never freezes. Settings are k
 
 ### Menus
 
-On macOS the menus (*Game* and *View*) are in the system menu bar, with shortcuts: `⌘N` new game, `⌘↩` start, `⌘Z` undo, `⌘P` pause, `⌘S` save PGN, `⌘O` load, `⌘⇧C` copy PGN and `⌘Q` quit. On Linux they are inside the window (⚙ Options and 📄 Game).
+On macOS the menus (*Game* and *View*) are in the system menu bar, with shortcuts: `⌘N` new game, `⌘↩` start, `⌘Z` undo, `⌘P` pause, `⌘R` review the game, `⌘S` save PGN, `⌘O` load, `⌘⇧C` copy PGN and `⌘Q` quit. On Linux they are inside the window (⚙ Options and 📄 Game).
 
 ## Installation
 
@@ -69,6 +74,17 @@ The `.app` includes the icon, the localized name and an ad-hoc signature: it run
 ```
 
 `PREFIX` changes the destination (for example `PREFIX=/usr/local`). Building needs the X11/Wayland development libraries egui requires. On Debian/Ubuntu: `sudo apt install libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libgl1-mesa-dev`.
+
+### Puzzles
+
+The collection is `assets/puzzles.txt`. To regenerate it and check it against Stockfish:
+
+```sh
+cargo run --release --example make_puzzles -- 120
+cargo run --release --example verify_puzzles
+```
+
+Remove the puzzles that `verify_puzzles` reports (another move also wins, so they are ambiguous).
 
 ### Icon
 
@@ -98,7 +114,7 @@ cargo run --release --bin match -- --white minimax --black minimax --white-level
 cargo test --release
 ```
 
-Tactical positions (mate in 1 for each color, mate in 2 with a queen sacrifice, hanging queen, avoiding stalemate), time limit, symmetry and terms of the evaluation, levels, clock time allocation, PGN/FEN reading and writing, translations and threefold repetition detection.
+Tactical positions (mate in 1 for each color, mate in 2 with a queen sacrifice, hanging queen, avoiding stalemate), multi-line analysis, game review, the bundled puzzles, time limit, symmetry and terms of the evaluation, levels, clock time allocation, PGN/FEN reading and writing, sounds, translations and threefold repetition detection.
 
 ## Layout
 
@@ -110,11 +126,14 @@ Tactical positions (mate in 1 for each color, mate in 2 with a queen sacrifice, 
 | `src/mcts.rs` | Monte Carlo Tree Search and its levels |
 | `src/players.rs`, `src/stockfish.rs` | Random, greedy and Stockfish over UCI |
 | `src/game.rs`, `src/pgn.rs` | Game state, end of game and PGN/FEN |
-| `src/ui/` | Interface: application, board, translations (`i18n.rs`), native macOS menu (`native_menu.rs`) and piece images |
+| `src/review.rs`, `src/puzzle.rs` | Game review (move grading) and puzzles |
+| `src/ui/` | Interface: application (`app.rs` and `app/` for the review, live analysis and puzzles), board, translations (`i18n.rs`), sounds, native macOS menu (`native_menu.rs`) and piece images |
+| `assets/puzzles.txt` | Puzzle collection (generated, checked with Stockfish) |
 | `assets/icon.svg`, `assets/icon/` | Application icon and its PNGs |
 | `packaging/`, `scripts/` | `Info.plist` and `.desktop`, plus the packaging and installation scripts |
 | `src/bin/match.rs` | Games without the interface |
 | `examples/eval_ab.rs` | Comparison of the current evaluation with the classic one |
+| `examples/make_puzzles.rs`, `examples/verify_puzzles.rs` | Puzzle generation and verification |
 
 ## Credits
 
