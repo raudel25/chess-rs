@@ -7,11 +7,11 @@ Ajedrez en Rust con interfaz gráfica ([egui](https://github.com/emilk/egui)) y 
 | Humano | Mueve con clic o arrastrando la pieza |
 | Aleatorio | Jugada legal al azar |
 | Voraz | Mejor evaluación a profundidad 1 |
-| MiniMax | Negamax con poda alfa-beta, iterative deepening, tabla de transposición, quiescence search, null move y extensión de jaque |
+| MiniMax | Negamax con poda alfa-beta, iterative deepening, tabla de transposición, quiescence search, null move y extensión de jaque. Aprovecha el nivel de búsqueda incompleto y no empieza uno que no le dé tiempo a aprovechar |
 | MCTS | Monte Carlo Tree Search con evaluación por quiescence, priors PUCT, solver de mates e *implicit minimax backups* |
 | Stockfish | Motor externo por UCI (hay que tenerlo instalado) |
 
-Es el port a Rust de [Chess](https://github.com/raudel25/Chess) (Python + pygame).
+Es el port a Rust de [Chess](https://github.com/raudel25/Chess) (Python + pygame). Los cambios de cada versión están en [CHANGELOG.md](CHANGELOG.md).
 
 ### Evaluación
 
@@ -25,14 +25,21 @@ Contra la evaluación clásica anterior (material + una tabla por pieza) gana un
 
 ## Uso
 
+Requiere Rust 1.87 o posterior.
+
 ```sh
 cargo run --release
 ```
 
-- **Panel derecho:** jugadores de cada color, tiempo por jugada, nivel de Stockfish, nueva partida, deshacer, girar el tablero y pausa.
+- **Preparación:** al abrir o al pulsar *Nueva* la partida queda en preparación: eliges jugadores, niveles y control de tiempo, y nadie mueve hasta pulsar **▶ Empezar**.
+- **Niveles 1–10** para MiniMax, MCTS y Stockfish; el 10 es la fuerza completa. En el MiniMax cada nivel analiza ~1,7× más posiciones que el anterior y los niveles bajos cometen errores "humanos" (eligen entre jugadas casi tan buenas como la mejor). Medido en partidas del motor contra sí mismo, cada nivel le gana al anterior un 70–80 %.
+- **Tiempo:** tiempo fijo por jugada para los motores, o **reloj** de partida con incremento (1+0, 3+2, 5+3, 10+5…) para los dos jugadores. Quien se queda sin tiempo pierde. Con reloj, el motor reparte su tiempo pero nunca piensa más que un máximo por jugada configurable (5 s por defecto).
+- **Solo motores:** una *pausa entre jugadas* configurable (1 s por defecto) permite seguir la partida; esa pausa no cuenta en el reloj.
+- **Pistas:** el botón 💡 (o `H`) dibuja una flecha con la mejor jugada. Opcionalmente, una flecha azul muestra la jugada que está pensando el motor (⚙ Opciones).
+- **Partida (📄):** copiar la FEN de la posición, copiar o guardar la partida en PGN (en `~/Documents/chess-rs/`) y cargar una FEN o un PGN pegado.
 - **Lista de jugadas:** haz clic en una jugada para revisar esa posición.
-- **Opciones (⚙):** tema del tablero, coordenadas, jugadas legales y barra de evaluación.
-- **Atajos:** `←`/`→` navegar, `↑`/`↓` inicio/final, `F` girar, `Ctrl+Z` deshacer, `Ctrl+N` nueva partida.
+- **Opciones (⚙):** tema del tablero, coordenadas, jugadas legales, barra de evaluación y flecha del motor.
+- **Atajos:** `←`/`→` navegar, `↑`/`↓` inicio/final, `F` girar, `H` pista, `Ctrl+Z` deshacer, `Ctrl+N` nueva partida.
 
 Los motores piensan en otro hilo, así que la ventana nunca se congela. La configuración se guarda entre sesiones.
 
@@ -46,7 +53,13 @@ Se busca en `STOCKFISH_PATH`, en el `PATH` y en las rutas habituales (`/opt/home
 cargo run --release --bin match -- --white minimax --black mcts --games 10 --time 1 --threads 8
 ```
 
-Opciones: `--games`, `--time` (segundos por jugada), `--max-plies`, `--random-plies` (jugadas aleatorias de apertura, compartidas por cada pareja de partidas), `--threads`, `--skill` (Stockfish 0–20) y los parámetros del MCTS (`--c-puct`, `--minimax-weight`, `--value-scale`, `--prior-temperature`).
+Opciones: `--games`, `--time` (segundos por jugada), `--max-plies`, `--random-plies` (jugadas aleatorias de apertura, compartidas por cada pareja de partidas), `--threads`, `--white-level`/`--black-level` (1–10, para los motores `--white` y `--black`) y los parámetros del MCTS (`--c-puct`, `--minimax-weight`, `--value-scale`, `--prior-temperature`).
+
+Por ejemplo, para comprobar la gradación de los niveles:
+
+```sh
+cargo run --release --bin match -- --white minimax --black minimax --white-level 3 --black-level 4 --games 16 --time 0.3 --threads 8 --random-plies 4
+```
 
 ## Tests
 
@@ -54,7 +67,21 @@ Opciones: `--games`, `--time` (segundos por jugada), `--max-plies`, `--random-pl
 cargo test --release
 ```
 
-Posiciones tácticas (mate en 1 con cada color, mate en 2 con sacrificio de dama, dama colgada, evitar el ahogado), límite de tiempo, simetría de la evaluación y detección de triple repetición.
+Posiciones tácticas (mate en 1 con cada color, mate en 2 con sacrificio de dama, dama colgada, evitar el ahogado), límite de tiempo, simetría y términos de la evaluación, niveles, reparto del tiempo con reloj, lectura y escritura de PGN/FEN y detección de triple repetición.
+
+## Estructura
+
+| Ruta | Contenido |
+|---|---|
+| `src/engine.rs` | Trait `Engine`, contexto de partida, puntuaciones y reparto del tiempo con reloj |
+| `src/eval.rs` | Evaluación estática (PeSTO + estructura de peones) |
+| `src/alphabeta.rs` | MiniMax y sus niveles |
+| `src/mcts.rs` | Monte Carlo Tree Search y sus niveles |
+| `src/players.rs`, `src/stockfish.rs` | Aleatorio, voraz y Stockfish por UCI |
+| `src/game.rs`, `src/pgn.rs` | Estado de la partida, fin de partida y PGN/FEN |
+| `src/ui/` | Interfaz: aplicación, tablero e imágenes de las piezas |
+| `src/bin/match.rs` | Partidas sin interfaz |
+| `examples/eval_ab.rs` | Comparación de la evaluación actual con la clásica |
 
 ## Créditos
 

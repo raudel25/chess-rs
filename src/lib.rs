@@ -5,10 +5,11 @@ pub mod engine;
 pub mod eval;
 pub mod game;
 pub mod mcts;
+pub mod pgn;
 pub mod players;
 pub mod stockfish;
 
-pub use engine::{Engine, GameContext, Score, SearchInfo};
+pub use engine::{Engine, GameContext, MAX_LEVEL, Score, SearchInfo};
 
 use std::fmt;
 
@@ -45,16 +46,23 @@ impl PlayerKind {
         }
     }
 
-    /// Crea el motor correspondiente (`None` para el humano).
-    pub fn create_engine(self, stockfish_skill: u8) -> Result<Option<Box<dyn Engine>>, String> {
-        Ok(match self {
-            PlayerKind::Human => None,
-            PlayerKind::Random => Some(Box::new(players::RandomEngine)),
-            PlayerKind::Greedy => Some(Box::new(players::GreedyEngine)),
-            PlayerKind::MiniMax => Some(Box::new(alphabeta::MiniMaxEngine::new())),
-            PlayerKind::Mcts => Some(Box::new(mcts::MctsEngine::new())),
-            PlayerKind::Stockfish => Some(Box::new(stockfish::StockfishEngine::new(stockfish_skill)?)),
-        })
+    /// Crea el motor correspondiente con un nivel entre 1 y `MAX_LEVEL` (`None` para el humano).
+    pub fn create_engine(self, level: u8) -> Result<Option<Box<dyn Engine>>, String> {
+        let mut engine: Box<dyn Engine> = match self {
+            PlayerKind::Human => return Ok(None),
+            PlayerKind::Random => Box::new(players::RandomEngine),
+            PlayerKind::Greedy => Box::new(players::GreedyEngine),
+            PlayerKind::MiniMax => Box::new(alphabeta::MiniMaxEngine::new()),
+            PlayerKind::Mcts => Box::new(mcts::MctsEngine::new()),
+            PlayerKind::Stockfish => Box::new(stockfish::StockfishEngine::new(level)?),
+        };
+        engine.set_level(level);
+        Ok(Some(engine))
+    }
+
+    /// Si el motor tiene niveles de juego.
+    pub fn has_levels(self) -> bool {
+        matches!(self, PlayerKind::MiniMax | PlayerKind::Mcts | PlayerKind::Stockfish)
     }
 
     /// Si el motor usa el tiempo por jugada (los simples responden al instante).

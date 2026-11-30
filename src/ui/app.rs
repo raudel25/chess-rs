@@ -5,8 +5,11 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use chess_rs::alphabeta::MiniMaxEngine;
+use chess_rs::engine::{DEFAULT_MAX_MOVE_TIME, allocate_time};
 use chess_rs::game::{Game, GameStatus};
-use chess_rs::{Engine, PlayerKind, Score, SearchInfo};
+use chess_rs::pgn::{self, PgnHeaders};
+use chess_rs::{Engine, MAX_LEVEL, PlayerKind, Score, SearchInfo};
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontId, Frame, Key, Layout, Margin, RichText, Stroke, StrokeKind, Ui,
     Vec2, vec2,
@@ -16,27 +19,50 @@ use shakmaty::{Color, Move, Piece, Position, Role};
 
 use super::board::{self, BoardOptions, BoardState, BoardTheme};
 
-/// Pausa minima entre jugadas de motores, para poder seguir la partida.
+/// Pausa minima antes de que mueva un motor cuando juega contra un humano.
 const MIN_ENGINE_DELAY: Duration = Duration::from_millis(350);
+/// Tiempo que piensa el motor de las pistas.
+const HINT_TIME: Duration = Duration::from_millis(1500);
+/// Controles de tiempo habituales: (minutos, incremento en segundos).
+const CLOCK_PRESETS: [(f32, f32); 6] = [(1.0, 0.0), (3.0, 2.0), (5.0, 0.0), (5.0, 3.0), (10.0, 5.0), (15.0, 10.0)];
 
 const ACCENT: Color32 = Color32::from_rgb(255, 196, 64);
 const PANEL_BG: Color32 = Color32::from_rgb(30, 31, 36);
 const CARD_BG: Color32 = Color32::from_rgb(40, 42, 48);
 const APP_BG: Color32 = Color32::from_rgb(22, 23, 27);
 const MUTED: Color32 = Color32::from_rgb(150, 154, 165);
+const HINT_ARROW: Color32 = Color32::from_rgba_premultiplied(40, 150, 70, 200);
+const ENGINE_ARROW: Color32 = Color32::from_rgba_premultiplied(40, 100, 170, 170);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum TimeMode {
+    /// Cada motor piensa un tiempo fijo por jugada; el humano no tiene limite.
+    PerMove,
+    /// Reloj de partida con incremento para los dos jugadores.
+    Clock,
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 struct Settings {
     white: PlayerKind,
     black: PlayerKind,
+    white_level: u8,
+    black_level: u8,
+    time_mode: TimeMode,
     time_per_move: f32,
-    stockfish_skill: u8,
+    clock_minutes: f32,
+    clock_increment: f32,
+    /// Maximo que piensa un motor por jugada cuando se juega con reloj (segundos).
+    clock_max_move: f32,
+    /// Pausa entre jugadas cuando solo juegan motores, para poder seguir la partida (segundos).
+    engine_delay: f32,
     flipped: bool,
     theme: BoardTheme,
     show_coordinates: bool,
     show_legal_moves: bool,
     show_eval_bar: bool,
+    show_engine_arrow: bool,
 }
 
 impl Default for Settings {
@@ -44,13 +70,20 @@ impl Default for Settings {
         Settings {
             white: PlayerKind::Human,
             black: PlayerKind::MiniMax,
+            white_level: 5,
+            black_level: 5,
+            time_mode: TimeMode::PerMove,
             time_per_move: 1.0,
-            stockfish_skill: 5,
+            clock_minutes: 5.0,
+            clock_increment: 3.0,
+            clock_max_move: DEFAULT_MAX_MOVE_TIME.as_secs_f32(),
+            engine_delay: 1.0,
             flipped: false,
             theme: BoardTheme::Wood,
             show_coordinates: true,
             show_legal_moves: true,
             show_eval_bar: true,
+            show_engine_arrow: false,
         }
     }
 }
@@ -65,6 +98,85 @@ impl Settings {
             Color::White => &mut self.white,
             Color::Black => &mut self.black,
         }
+    }
+
+    fn level(&self, color: Color) -> u8 {
+        color.fold_wb(self.white_level, self.black_level).clamp(1, MAX_LEVEL)
+    }
+
+    fn level_mut(&mut self, color: Color) -> &mut u8 {
+        match color {
+            Color::White => &mut self.white_level,
+            Color::Black => &mut self.black_level,
+        }
+    }
+
+    /// Nombre del jugador para mostrar y para el PGN.
+    fn player_name(&self, color: Color) -> String {
+        let kind = self.player(color);
+        if kind.has_levels() { format!("{kind} (nivel {})", self.level(color)) } else { kind.to_string() }
+    }
+
+    fn clock_base(&self) -> Duration {
+        Duration::from_secs_f32(self.clock_minutes * 60.0)
+    }
+
+    fn clock_increment(&self) -> Duration {
+        Duration::from_secs_f32(self.clock_increment)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// Partida nueva o cargada: se puede configurar todo y no mueve nadie hasta pulsar Empezar.
+    Setup,
+    Playing,
+}
+
+/// Fin de la partida, por las reglas o por tiempo.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ending {
+    Rules(GameStatus),
+    /// `draw` si el rival no tiene material para dar mate.
+    Time { loser: Color, draw: bool },
+}
+
+impl Ending {
+    fn winner(self) -> Option<Color> {
+        match self {
+            Ending::Rules(status) => status.winner(),
+            Ending::Time { loser, draw: false } => Some(!loser),
+            Ending::Time { .. } => None,
+        }
+    }
+
+    fn description(self) -> String {
+        match self {
+            Ending::Rules(status) => status.description().to_string(),
+            Ending::Time { loser, draw: false } => format!("Las {} se quedaron sin tiempo", color_name(loser).to_lowercase()),
+            Ending::Time { .. } => "Tablas: sin tiempo, pero el rival no puede dar mate".to_string(),
+        }
+    }
+
+    fn result_token(self) -> &'static str {
+        match self {
+            Ending::Rules(status) => pgn::result_token(status),
+            Ending::Time { draw: true, .. } => "1/2-1/2",
+            Ending::Time { loser, .. } => loser.fold_wb("0-1", "1-0"),
+        }
+    }
+}
+
+struct Clock {
+    remaining: [Duration; 2],
+    /// Tiempo de cada jugador al empezar cada media jugada, para restaurarlo al deshacer.
+    history: Vec<[Duration; 2]>,
+    last_tick: Option<Instant>,
+}
+
+impl Clock {
+    fn new(base: Duration, plies: usize) -> Clock {
+        Clock { remaining: [base; 2], history: vec![[base; 2]; plies + 1], last_tick: None }
     }
 }
 
@@ -81,12 +193,27 @@ struct EngineJob {
     started: Instant,
 }
 
+struct Hint {
+    ply: usize,
+    mv: Move,
+}
+
+#[derive(Default)]
+struct IoDialog {
+    open: bool,
+    text: String,
+    error: Option<String>,
+}
+
 type SharedEngine = Arc<Mutex<Box<dyn Engine>>>;
 
 pub struct ChessApp {
     settings: Settings,
     game: Game,
+    phase: Phase,
     engines: [Option<SharedEngine>; 2],
+    /// Nivel con el que esta configurado cada motor (se sincroniza antes de cada jugada).
+    engine_levels: [u8; 2],
     job: Option<EngineJob>,
     /// Ultima informacion de cada motor (blancas, negras).
     info: [Option<SearchInfo>; 2],
@@ -97,7 +224,16 @@ pub struct ChessApp {
     view_ply: Option<usize>,
     paused: bool,
     last_move_at: Instant,
+    clock: Clock,
+    /// Jugador que perdio por tiempo.
+    flag: Option<Color>,
+    hint: Option<Hint>,
+    hint_job: Option<EngineJob>,
+    /// Motor a fuerza completa para las pistas, independiente de los jugadores.
+    hint_engine: SharedEngine,
+    io: IoDialog,
     error: Option<String>,
+    notice: Option<String>,
     scroll_moves: bool,
 }
 
@@ -125,6 +261,20 @@ fn format_count(n: u64) -> String {
     }
 }
 
+fn format_clock(d: Duration) -> String {
+    let secs = d.as_secs_f32();
+    if secs < 10.0 {
+        format!("{secs:.1}")
+    } else {
+        let total = d.as_secs();
+        format!("{:02}:{:02}", total / 60, total % 60)
+    }
+}
+
+fn format_preset((minutes, increment): (f32, f32)) -> String {
+    format!("{minutes}+{increment}")
+}
+
 fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     Frame::new()
         .fill(CARD_BG)
@@ -140,15 +290,57 @@ fn section_title(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text.to_uppercase()).size(11.5).color(MUTED).strong());
 }
 
+/// Lanza un motor en otro hilo y devuelve el canal por el que informa.
+fn spawn_engine(engine: SharedEngine, game: Game, limit: Duration, ctx: &egui::Context) -> (Receiver<EngineMsg>, Arc<AtomicBool>) {
+    let (tx, rx) = channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    let (thread_stop, thread_ctx) = (stop.clone(), ctx.clone());
+    std::thread::spawn(move || {
+        let mut engine = engine.lock().unwrap_or_else(|e| e.into_inner());
+        let info_tx = tx.clone();
+        let info_ctx = thread_ctx.clone();
+        let m = engine.choose(&game.context(), limit, &thread_stop, &mut |info| {
+            let _ = info_tx.send(EngineMsg::Info(info));
+            info_ctx.request_repaint();
+        });
+        let _ = tx.send(EngineMsg::Done(m));
+        thread_ctx.request_repaint();
+    });
+    (rx, stop)
+}
+
+/// Lee los mensajes pendientes de un motor: la ultima informacion y, si termino, su jugada.
+fn drain(job: &EngineJob) -> (Option<SearchInfo>, Option<Option<Move>>) {
+    let mut info = None;
+    loop {
+        match job.rx.try_recv() {
+            Ok(EngineMsg::Info(i)) => info = Some(i),
+            Ok(EngineMsg::Done(m)) => return (info, Some(m)),
+            Err(TryRecvError::Empty) => return (info, None),
+            Err(TryRecvError::Disconnected) => return (info, Some(None)),
+        }
+    }
+}
+
+/// Carpeta donde se guardan las partidas.
+fn games_dir() -> std::path::PathBuf {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(std::path::PathBuf::from).unwrap_or_default();
+    let documents = home.join("Documents");
+    if documents.is_dir() { documents.join("chess-rs") } else { home.join("chess-rs") }
+}
+
 impl ChessApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> ChessApp {
         egui_extras::install_image_loaders(&cc.egui_ctx);
         setup_style(&cc.egui_ctx);
         let settings: Settings = cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY)).unwrap_or_default();
+        let clock = Clock::new(settings.clock_base(), 0);
         let mut app = ChessApp {
             settings,
             game: Game::default(),
+            phase: Phase::Setup,
             engines: [None, None],
+            engine_levels: [MAX_LEVEL; 2],
             job: None,
             info: [None, None],
             eval: None,
@@ -156,7 +348,14 @@ impl ChessApp {
             view_ply: None,
             paused: false,
             last_move_at: Instant::now(),
+            clock,
+            flag: None,
+            hint: None,
+            hint_job: None,
+            hint_engine: Arc::new(Mutex::new(Box::new(MiniMaxEngine::new()))),
+            io: IoDialog::default(),
             error: None,
+            notice: None,
             scroll_moves: false,
         };
         app.new_game();
@@ -169,9 +368,17 @@ impl ChessApp {
         }
     }
 
+    fn cancel_hint(&mut self) {
+        if let Some(job) = self.hint_job.take() {
+            job.stop.store(true, Ordering::Relaxed);
+        }
+        self.hint = None;
+    }
+
     fn create_engine(&mut self, color: Color) {
         let kind = self.settings.player(color);
-        self.engines[index(color)] = match kind.create_engine(self.settings.stockfish_skill) {
+        let level = self.settings.level(color);
+        self.engines[index(color)] = match kind.create_engine(level) {
             Ok(engine) => engine.map(|e| Arc::new(Mutex::new(e))),
             Err(e) => {
                 self.error = Some(format!("{kind}: {e}"));
@@ -179,12 +386,22 @@ impl ChessApp {
                 None
             }
         };
+        self.engine_levels[index(color)] = level;
         self.info[index(color)] = None;
     }
 
     fn new_game(&mut self) {
+        self.load_game(Game::default());
+    }
+
+    /// Prepara una partida (nueva o cargada) en fase de preparacion.
+    fn load_game(&mut self, game: Game) {
         self.cancel_job();
-        self.game = Game::default();
+        self.cancel_hint();
+        self.clock = Clock::new(self.settings.clock_base(), game.ply());
+        self.game = game;
+        self.phase = Phase::Setup;
+        self.flag = None;
         self.error = None;
         self.eval = None;
         self.view_ply = None;
@@ -193,15 +410,77 @@ impl ChessApp {
         for color in Color::ALL {
             self.create_engine(color);
         }
+        self.scroll_moves = true;
+    }
+
+    fn start_game(&mut self) {
+        // el reloj se configura en la preparacion: al empezar se parte del tiempo elegido
+        if self.game.ply() == 0 || self.settings.time_mode == TimeMode::Clock {
+            self.clock = Clock::new(self.settings.clock_base(), self.game.ply());
+        }
+        self.phase = Phase::Playing;
+        self.paused = false;
+        self.notice = None;
         self.last_move_at = Instant::now();
+    }
+
+    fn ending(&self) -> Option<Ending> {
+        if let Some(loser) = self.flag {
+            return Some(Ending::Time { loser, draw: self.game.current().has_insufficient_material(!loser) });
+        }
+        let status = self.game.status();
+        status.is_over().then_some(Ending::Rules(status))
     }
 
     fn human_count(&self) -> usize {
         Color::ALL.iter().filter(|&&c| self.settings.player(c) == PlayerKind::Human).count()
     }
 
+    fn human_to_move(&self) -> bool {
+        self.settings.player(self.game.current().turn()) == PlayerKind::Human
+    }
+
+    /// Pausa antes de que mueva un motor: corta contra un humano, configurable si solo juegan motores.
+    fn engine_delay(&self) -> Duration {
+        if self.human_count() == 0 { Duration::from_secs_f32(self.settings.engine_delay) } else { MIN_ENGINE_DELAY }
+    }
+
+    /// Le toca a un motor que todavia no ha empezado a pensar porque esta en la pausa entre jugadas.
+    fn waiting_engine_delay(&self) -> bool {
+        self.job.is_none() && !self.human_to_move() && self.last_move_at.elapsed() < self.engine_delay()
+    }
+
+    fn clock_running(&self) -> bool {
+        // la pausa entre jugadas es para mirar el tablero: no cuenta en el reloj del motor
+        self.phase == Phase::Playing
+            && self.settings.time_mode == TimeMode::Clock
+            && !self.paused
+            && self.ending().is_none()
+            && !self.waiting_engine_delay()
+    }
+
+    /// Descuenta el tiempo transcurrido al jugador que mueve.
+    fn tick_clock(&mut self) {
+        if !self.clock_running() {
+            self.clock.last_tick = None;
+            return;
+        }
+        let now = Instant::now();
+        if let Some(last) = self.clock.last_tick {
+            let side = index(self.game.current().turn());
+            self.clock.remaining[side] = self.clock.remaining[side].saturating_sub(now - last);
+            if self.clock.remaining[side].is_zero() {
+                self.flag = Some(self.game.current().turn());
+                self.cancel_job();
+                self.cancel_hint();
+            }
+        }
+        self.clock.last_tick = Some(now);
+    }
+
     fn undo(&mut self) {
         self.cancel_job();
+        self.cancel_hint();
         self.view_ply = None;
         self.board.clear_selection();
         // contra un motor se deshace tambien su respuesta para volver al turno del humano
@@ -209,9 +488,16 @@ impl ChessApp {
         for _ in 0..plies {
             self.game.undo();
         }
-        if self.human_count() == 1 && self.settings.player(self.game.current().turn()) != PlayerKind::Human {
+        if self.human_count() == 1 && !self.human_to_move() {
             self.game.undo();
         }
+        let ply = self.game.ply();
+        self.clock.history.truncate(ply + 1);
+        if let Some(&times) = self.clock.history.get(ply) {
+            self.clock.remaining = times;
+        }
+        self.clock.last_tick = None;
+        self.flag = None;
         if self.human_count() == 0 {
             self.paused = true;
         }
@@ -220,10 +506,20 @@ impl ChessApp {
     }
 
     fn play_move(&mut self, m: Move, animate: bool) {
+        self.tick_clock();
+        if self.flag.is_some() {
+            return;
+        }
+        let mover = index(self.game.current().turn());
         if self.game.play(m) {
+            if self.settings.time_mode == TimeMode::Clock {
+                self.clock.remaining[mover] += self.settings.clock_increment();
+            }
+            self.clock.history.push(self.clock.remaining);
             if animate {
                 self.board.animate(m);
             }
+            self.cancel_hint();
             self.last_move_at = Instant::now();
             self.scroll_moves = true;
         }
@@ -231,58 +527,44 @@ impl ChessApp {
 
     /// Lanza el motor del turno actual en otro hilo si corresponde.
     fn maybe_start_engine(&mut self, ctx: &egui::Context) {
-        if self.job.is_some() || self.paused || self.game.status().is_over() {
+        if self.phase != Phase::Playing || self.job.is_some() || self.paused || self.ending().is_some() {
             return;
         }
         let color = self.game.current().turn();
         let Some(engine) = self.engines[index(color)].clone() else { return };
-        let delay = MIN_ENGINE_DELAY.saturating_sub(self.last_move_at.elapsed());
+        let delay = self.engine_delay().saturating_sub(self.last_move_at.elapsed());
         if !delay.is_zero() {
             ctx.request_repaint_after(delay);
             return;
         }
 
-        let (tx, rx) = channel();
-        let stop = Arc::new(AtomicBool::new(false));
-        let limit = Duration::from_secs_f32(self.settings.time_per_move);
-        let game = self.game.clone();
-        let (thread_stop, thread_ctx) = (stop.clone(), ctx.clone());
-        std::thread::spawn(move || {
-            let mut engine = engine.lock().unwrap_or_else(|e| e.into_inner());
-            let info_tx = tx.clone();
-            let info_ctx = thread_ctx.clone();
-            let m = engine.choose(&game.context(), limit, &thread_stop, &mut |info| {
-                let _ = info_tx.send(EngineMsg::Info(info));
-                info_ctx.request_repaint();
-            });
-            let _ = tx.send(EngineMsg::Done(m));
-            thread_ctx.request_repaint();
-        });
+        // el nivel puede haber cambiado desde la ultima jugada
+        let level = self.settings.level(color);
+        if self.engine_levels[index(color)] != level {
+            engine.lock().unwrap_or_else(|e| e.into_inner()).set_level(level);
+            self.engine_levels[index(color)] = level;
+        }
+        let limit = match self.settings.time_mode {
+            TimeMode::PerMove => Duration::from_secs_f32(self.settings.time_per_move),
+            TimeMode::Clock => allocate_time(
+                self.clock.remaining[index(color)],
+                self.settings.clock_increment(),
+                Duration::from_secs_f32(self.settings.clock_max_move),
+            ),
+        };
+        let (rx, stop) = spawn_engine(engine, self.game.clone(), limit, ctx);
         self.job = Some(EngineJob { rx, stop, ply: self.game.ply(), color, started: Instant::now() });
     }
 
     fn poll_engine(&mut self) {
         let Some(job) = &self.job else { return };
         let (color, ply) = (job.color, job.ply);
-        let mut done = None;
-        loop {
-            match job.rx.try_recv() {
-                Ok(EngineMsg::Info(info)) => {
-                    if let Some(score) = info.score {
-                        self.eval = Some(color.fold_wb(score, score.negate()));
-                    }
-                    self.info[index(color)] = Some(info);
-                }
-                Ok(EngineMsg::Done(m)) => {
-                    done = Some(m);
-                    break;
-                }
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => {
-                    done = Some(None);
-                    break;
-                }
+        let (info, done) = drain(job);
+        if let Some(info) = info {
+            if let Some(score) = info.score {
+                self.eval = Some(color.fold_wb(score, score.negate()));
             }
+            self.info[index(color)] = Some(info);
         }
         if let Some(m) = done {
             self.job = None;
@@ -297,8 +579,53 @@ impl ChessApp {
         }
     }
 
+    fn request_hint(&mut self, ctx: &egui::Context) {
+        if self.hint_job.is_some() || self.ending().is_some() || self.phase != Phase::Playing {
+            return;
+        }
+        let (rx, stop) = spawn_engine(self.hint_engine.clone(), self.game.clone(), HINT_TIME, ctx);
+        self.hint_job = Some(EngineJob { rx, stop, ply: self.game.ply(), color: self.game.current().turn(), started: Instant::now() });
+    }
+
+    fn poll_hint(&mut self) {
+        let Some(job) = &self.hint_job else { return };
+        let (color, ply) = (job.color, job.ply);
+        let (info, done) = drain(job);
+        if let Some(score) = info.and_then(|i| i.score) {
+            self.eval = Some(color.fold_wb(score, score.negate()));
+        }
+        if let Some(m) = done {
+            self.hint_job = None;
+            if let Some(mv) = m.filter(|_| ply == self.game.ply()) {
+                self.hint = Some(Hint { ply, mv });
+            }
+        }
+    }
+
+    fn pgn_text(&self) -> String {
+        let result = self.ending().map_or("*", Ending::result_token);
+        let date = pgn::today();
+        let (white, black) = (self.settings.player_name(Color::White), self.settings.player_name(Color::Black));
+        pgn::write_pgn(&self.game, &PgnHeaders { white: &white, black: &black, date: &date, result })
+    }
+
+    fn save_pgn(&mut self) {
+        let dir = games_dir();
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let name = format!("partida-{}-{:02}{:02}{:02}.pgn", pgn::today().replace('.', "-"), secs / 3600 % 24, secs / 60 % 60, secs % 60);
+        let path = dir.join(name);
+        match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, self.pgn_text())) {
+            Ok(()) => self.notice = Some(format!("Partida guardada en {}", path.display())),
+            Err(e) => self.error = Some(format!("No se pudo guardar el PGN: {e}")),
+        }
+    }
+
     fn handle_keys(&mut self, ctx: &egui::Context) {
-        let (left, right, home, end, undo, flip, new) = ctx.input(|i| {
+        // con un campo de texto activo las teclas son para el texto
+        if ctx.wants_keyboard_input() {
+            return;
+        }
+        let (left, right, home, end, undo, flip, new, hint) = ctx.input(|i| {
             (
                 i.key_pressed(Key::ArrowLeft),
                 i.key_pressed(Key::ArrowRight),
@@ -307,6 +634,7 @@ impl ChessApp {
                 i.modifiers.command && i.key_pressed(Key::Z),
                 i.key_pressed(Key::F) && !i.modifiers.command,
                 i.modifiers.command && i.key_pressed(Key::N),
+                i.key_pressed(Key::H) && !i.modifiers.command,
             )
         });
         let ply = self.game.ply();
@@ -332,6 +660,9 @@ impl ChessApp {
         if new {
             self.new_game();
         }
+        if hint && self.human_to_move() {
+            self.request_hint(ctx);
+        }
     }
 
     fn side_panel(&mut self, ui: &mut Ui) {
@@ -347,6 +678,8 @@ impl ChessApp {
         ui.add_space(8.0);
         self.players_card(ui);
         ui.add_space(8.0);
+        self.time_card(ui);
+        ui.add_space(8.0);
         self.controls(ui);
         ui.add_space(8.0);
         self.moves_card(ui);
@@ -354,10 +687,12 @@ impl ChessApp {
 
     fn status_card(&mut self, ui: &mut Ui) {
         card(ui, |ui| {
-            let status = self.game.status();
-            if status.is_over() {
-                let color = if status.winner().is_some() { ACCENT } else { Color32::from_rgb(150, 200, 255) };
-                ui.label(RichText::new(status.description()).size(17.0).strong().color(color));
+            if let Some(ending) = self.ending() {
+                let color = if ending.winner().is_some() { ACCENT } else { Color32::from_rgb(150, 200, 255) };
+                ui.label(RichText::new(ending.description()).size(17.0).strong().color(color));
+            } else if self.phase == Phase::Setup {
+                ui.label(RichText::new("Preparando la partida").size(16.0).strong());
+                ui.label(RichText::new("Elige jugadores, niveles y tiempo, y pulsa Empezar.").color(MUTED));
             } else {
                 let turn = self.game.current().turn();
                 ui.horizontal(|ui| {
@@ -369,10 +704,8 @@ impl ChessApp {
                 if let Some(job) = &self.job {
                     ui.horizontal(|ui| {
                         ui.add(egui::Spinner::new().size(14.0).color(ACCENT));
-                        ui.label(
-                            RichText::new(format!("{} pensando… {:.1}s", self.settings.player(job.color), job.started.elapsed().as_secs_f32()))
-                                .color(MUTED),
-                        );
+                        let name = self.settings.player_name(job.color);
+                        ui.label(RichText::new(format!("{name} pensando… {:.1}s", job.started.elapsed().as_secs_f32())).color(MUTED));
                     });
                 } else if self.paused {
                     ui.label(RichText::new("En pausa").color(MUTED));
@@ -382,6 +715,10 @@ impl ChessApp {
                 ui.add_space(4.0);
                 ui.label(RichText::new(err).color(Color32::from_rgb(255, 120, 110)));
             }
+            if let Some(notice) = &self.notice {
+                ui.add_space(4.0);
+                ui.label(RichText::new(notice).color(Color32::from_rgb(140, 210, 150)));
+            }
         });
     }
 
@@ -390,7 +727,7 @@ impl ChessApp {
             section_title(ui, "Jugadores");
             ui.add_space(4.0);
             let mut changed = None;
-            egui::Grid::new("players").num_columns(2).spacing(vec2(10.0, 8.0)).show(ui, |ui| {
+            egui::Grid::new("players").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
                 for color in Color::ALL {
                     ui.horizontal(|ui| {
                         let (rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::hover());
@@ -399,7 +736,7 @@ impl ChessApp {
                     });
                     let mut kind = self.settings.player(color);
                     egui::ComboBox::from_id_salt(("player", index(color)))
-                        .width(150.0)
+                        .width(170.0)
                         .selected_text(kind.to_string())
                         .show_ui(ui, |ui| {
                             for k in PlayerKind::ALL {
@@ -411,6 +748,13 @@ impl ChessApp {
                         changed = Some(color);
                     }
                     ui.end_row();
+
+                    if kind.has_levels() {
+                        ui.label(RichText::new("   Nivel").color(MUTED));
+                        ui.add(egui::Slider::new(self.settings.level_mut(color), 1..=MAX_LEVEL))
+                            .on_hover_text("1 = principiante, 10 = fuerza completa. Se aplica en la siguiente jugada del motor.");
+                        ui.end_row();
+                    }
                 }
             });
             if let Some(color) = changed {
@@ -420,24 +764,56 @@ impl ChessApp {
                 self.error = None;
                 self.create_engine(color);
             }
+        });
+    }
 
-            let uses_time = Color::ALL.iter().any(|&c| self.settings.player(c).uses_time());
-            if uses_time {
-                ui.add_space(6.0);
-                ui.label(RichText::new("Tiempo por jugada").color(MUTED));
-                ui.add(egui::Slider::new(&mut self.settings.time_per_move, 0.1..=10.0).logarithmic(true).suffix(" s").max_decimals(1));
-            }
-            if Color::ALL.iter().any(|&c| self.settings.player(c) == PlayerKind::Stockfish) {
-                ui.label(RichText::new("Nivel de Stockfish").color(MUTED));
-                let before = self.settings.stockfish_skill;
-                ui.add(egui::Slider::new(&mut self.settings.stockfish_skill, 0..=20));
-                if before != self.settings.stockfish_skill && !ui.ctx().is_using_pointer() {
-                    for color in Color::ALL {
-                        if self.settings.player(color) == PlayerKind::Stockfish {
-                            self.create_engine(color);
-                        }
+    fn time_card(&mut self, ui: &mut Ui) {
+        card(ui, |ui| {
+            section_title(ui, "Tiempo");
+            ui.add_space(2.0);
+            // el control de tiempo se elige al preparar la partida
+            let setup = self.phase == Phase::Setup;
+            ui.add_enabled_ui(setup, |ui| {
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut self.settings.time_mode, TimeMode::PerMove, "Por jugada");
+                    ui.radio_value(&mut self.settings.time_mode, TimeMode::Clock, "Reloj");
+                });
+            });
+            match self.settings.time_mode {
+                TimeMode::PerMove => {
+                    ui.add(egui::Slider::new(&mut self.settings.time_per_move, 0.1..=10.0).logarithmic(true).suffix(" s por jugada").max_decimals(1));
+                }
+                TimeMode::Clock => {
+                    ui.add_enabled_ui(setup, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            for preset in CLOCK_PRESETS {
+                                let selected = (self.settings.clock_minutes, self.settings.clock_increment) == preset;
+                                if ui.selectable_label(selected, format_preset(preset)).clicked() {
+                                    (self.settings.clock_minutes, self.settings.clock_increment) = preset;
+                                }
+                            }
+                        });
+                        ui.add(egui::Slider::new(&mut self.settings.clock_minutes, 0.5..=60.0).logarithmic(true).suffix(" min").max_decimals(1));
+                        ui.add(egui::Slider::new(&mut self.settings.clock_increment, 0.0..=30.0).suffix(" s de incremento").max_decimals(0));
+                    });
+                    // esto solo afecta a los motores y se puede cambiar en plena partida
+                    if Color::ALL.iter().any(|&c| self.settings.player(c) != PlayerKind::Human) {
+                        ui.add_space(2.0);
+                        ui.label(RichText::new("Máximo del motor por jugada").color(MUTED));
+                        ui.add(egui::Slider::new(&mut self.settings.clock_max_move, 0.2..=120.0).logarithmic(true).suffix(" s").max_decimals(1))
+                            .on_hover_text("El motor reparte su reloj, pero nunca piensa más que esto en una jugada. Se aplica desde su siguiente jugada.");
+                    }
+                    if setup {
+                        self.clock = Clock::new(self.settings.clock_base(), self.game.ply());
                     }
                 }
+            }
+            // solo motores: una pausa entre jugadas para poder seguir la partida
+            if self.human_count() == 0 {
+                ui.add_space(2.0);
+                ui.label(RichText::new("Pausa entre jugadas").color(MUTED));
+                ui.add(egui::Slider::new(&mut self.settings.engine_delay, 0.0..=5.0).suffix(" s").max_decimals(1))
+                    .on_hover_text("Tiempo mínimo entre una jugada y la siguiente para poder seguir la partida. No cuenta en el reloj.");
             }
         });
     }
@@ -445,6 +821,17 @@ impl ChessApp {
     fn controls(&mut self, ui: &mut Ui) {
         let width = (ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 3.0;
         let button = |text: &str| egui::Button::new(RichText::new(text).size(14.0)).min_size(vec2(width, 34.0));
+        let full_width = ui.available_width();
+        let full = |text: &str| egui::Button::new(RichText::new(text).size(14.0)).min_size(vec2(full_width, 32.0));
+
+        if self.phase == Phase::Setup {
+            let start = egui::Button::new(RichText::new("▶  Empezar").size(16.0).strong().color(Color32::BLACK))
+                .fill(ACCENT)
+                .min_size(vec2(ui.available_width(), 38.0));
+            if ui.add(start).clicked() {
+                self.start_game();
+            }
+        }
         ui.horizontal(|ui| {
             if ui.add(button("⟲  Nueva")).on_hover_text("Nueva partida (Ctrl+N)").clicked() {
                 self.new_game();
@@ -457,12 +844,22 @@ impl ChessApp {
                 self.settings.flipped = !self.settings.flipped;
             }
         });
-        if self.engines.iter().any(Option::is_some) && !self.game.status().is_over() {
-            let text = if self.paused { "▶  Reanudar" } else { "⏸  Pausar" };
-            if ui.add(egui::Button::new(RichText::new(text).size(14.0)).min_size(vec2(ui.available_width(), 30.0))).clicked() {
-                self.paused = !self.paused;
-                if self.paused {
-                    self.cancel_job();
+
+        if self.phase == Phase::Playing && self.ending().is_none() {
+            if self.human_to_move() && self.view_ply.is_none() {
+                let thinking = self.hint_job.is_some();
+                let text = if thinking { "💡  Buscando pista…" } else { "💡  Pista" };
+                if ui.add_enabled(!thinking, full(text)).on_hover_text("Muestra la mejor jugada con una flecha (H)").clicked() {
+                    self.request_hint(ui.ctx());
+                }
+            }
+            if self.engines.iter().any(Option::is_some) || self.settings.time_mode == TimeMode::Clock {
+                let text = if self.paused { "▶  Reanudar" } else { "⏸  Pausar" };
+                if ui.add(full(text)).clicked() {
+                    self.paused = !self.paused;
+                    if self.paused {
+                        self.cancel_job();
+                    }
                 }
             }
         }
@@ -494,19 +891,26 @@ impl ChessApp {
 
             let sans = self.game.sans().to_vec();
             let current = self.view_ply.unwrap_or(sans.len());
+            // si la partida empieza con las negras, la primera jugada va en la columna derecha
+            let offset = usize::from(self.game.start().turn() == Color::Black);
+            let first_number = self.game.start().fullmoves().get() as usize;
             let scroll = std::mem::take(&mut self.scroll_moves);
             egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(ui.available_height() - 4.0).show(ui, |ui| {
                 if sans.is_empty() {
                     ui.label(RichText::new("Todavía no hay jugadas").color(MUTED).italics());
                 }
                 egui::Grid::new("moves").num_columns(3).striped(true).min_col_width(30.0).spacing(vec2(6.0, 4.0)).show(ui, |ui| {
-                    for (row, pair) in sans.chunks(2).enumerate() {
-                        ui.label(RichText::new(format!("{}.", row + 1)).color(MUTED).monospace());
-                        for (i, san) in pair.iter().enumerate() {
-                            let ply = row * 2 + i + 1;
-                            let selected = ply == current;
-                            let text = RichText::new(san).monospace().size(14.5);
-                            let response = ui.add_sized(vec2(84.0, 20.0), egui::Button::selectable(selected, text));
+                    let rows = (sans.len() + offset).div_ceil(2);
+                    for row in 0..rows {
+                        ui.label(RichText::new(format!("{}.", first_number + row)).color(MUTED).monospace());
+                        for col in 0..2 {
+                            let Some(i) = (row * 2 + col).checked_sub(offset).filter(|&i| i < sans.len()) else {
+                                ui.label("…");
+                                continue;
+                            };
+                            let ply = i + 1;
+                            let text = RichText::new(&sans[i]).monospace().size(14.5);
+                            let response = ui.add_sized(vec2(84.0, 20.0), egui::Button::selectable(ply == current, text));
                             if response.clicked() {
                                 self.view_ply = (ply < sans.len()).then_some(ply);
                             }
@@ -521,13 +925,12 @@ impl ChessApp {
         });
     }
 
-    fn engine_line(&self, ui: &mut Ui, color: Color) {
-        let kind = self.settings.player(color);
+    fn player_line(&self, ui: &mut Ui, color: Color) {
         let thinking = self.job.as_ref().is_some_and(|j| j.color == color);
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(26.0, 26.0), egui::Sense::hover());
             board::piece_icon(ui, Piece { color, role: Role::King }, rect.center(), 26.0);
-            ui.label(RichText::new(kind.to_string()).size(15.5).strong().color(Color32::WHITE));
+            ui.label(RichText::new(self.settings.player_name(color)).size(15.5).strong().color(Color32::WHITE));
             if thinking {
                 ui.add(egui::Spinner::new().size(13.0).color(ACCENT));
             }
@@ -542,33 +945,35 @@ impl ChessApp {
                 if let Some(it) = info.iterations {
                     parts.push(format!("{} iter.", format_count(it)));
                 }
-                if info.nodes > 0 && info.elapsed.as_secs_f64() > 0.01 {
-                    parts.push(format!("{} nodos/s", format_count((info.nodes as f64 / info.elapsed.as_secs_f64()) as u64)));
-                }
                 ui.label(RichText::new(parts.join("  ·  ")).color(MUTED).size(13.0));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if self.settings.time_mode == TimeMode::Clock {
+                    clock_widget(ui, self.clock.remaining[index(color)], self.clock_running() && self.game.current().turn() == color);
+                }
                 captured_pieces(ui, self.game.position_at(self.view_ply.unwrap_or(self.game.ply())), color);
             });
         });
     }
 
     fn board_area(&mut self, ui: &mut Ui) {
-        let avail = ui.available_size();
+        // espacio que queda debajo de los menus
+        let area = ui.available_rect_before_wrap();
+        let avail = area.size();
         let line_h = 34.0;
         let bar_w = if self.settings.show_eval_bar { 22.0 } else { 0.0 };
         let gap = 10.0;
         let size = (avail.y - 2.0 * line_h - 2.0 * gap).min(avail.x - bar_w - gap).max(200.0);
         let total = vec2(size + bar_w + gap, size + 2.0 * line_h + 2.0 * gap);
-        let origin = ui.max_rect().center() - total / 2.0;
+        let origin = area.center() - total / 2.0;
 
         let (top, bottom) = if self.settings.flipped { (Color::White, Color::Black) } else { (Color::Black, Color::White) };
         let board_rect = egui::Rect::from_min_size(origin + vec2(bar_w + gap, line_h + gap), Vec2::splat(size));
 
         let top_rect = egui::Rect::from_min_size(origin + vec2(bar_w + gap, 0.0), vec2(size, line_h));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(top_rect), |ui| self.engine_line(ui, top));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(top_rect), |ui| self.player_line(ui, top));
         let bottom_rect = egui::Rect::from_min_size(board_rect.left_bottom() + vec2(0.0, gap), vec2(size, line_h));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(bottom_rect), |ui| self.engine_line(ui, bottom));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(bottom_rect), |ui| self.player_line(ui, bottom));
 
         if self.settings.show_eval_bar {
             let bar = egui::Rect::from_min_size(egui::pos2(origin.x, board_rect.top()), vec2(bar_w, size));
@@ -582,13 +987,27 @@ impl ChessApp {
         let ply = self.view_ply.unwrap_or(self.game.ply());
         let pos = self.game.position_at(ply).clone();
         let last_move = ply.checked_sub(1).map(|i| self.game.moves()[i]);
+        let ending = self.ending();
+        let playing = live && self.phase == Phase::Playing && ending.is_none();
         let human = Color::ALL.into_iter().find(|&c| self.settings.player(c) == PlayerKind::Human && c == pos.turn());
+
+        let mut arrows = Vec::new();
+        if let Some(hint) = self.hint.as_ref().filter(|h| live && h.ply == self.game.ply()) {
+            arrows.push((hint.mv, HINT_ARROW));
+        }
+        if let Some(job) = self.job.as_ref().filter(|j| live && self.settings.show_engine_arrow && j.ply == self.game.ply()) {
+            if let Some(best) = self.info[index(job.color)].as_ref().and_then(|i| i.best) {
+                arrows.push((best, ENGINE_ARROW));
+            }
+        }
+
         let opts = BoardOptions {
             flipped: self.settings.flipped,
             theme: self.settings.theme,
             show_coordinates: self.settings.show_coordinates,
             show_legal_moves: self.settings.show_legal_moves,
-            interactive: if live && !self.game.status().is_over() { human } else { None },
+            interactive: if playing && !self.paused { human } else { None },
+            arrows,
         };
         if let Some(m) = board::show(ui, board_rect, &pos, last_move, &opts, &mut self.board) {
             self.play_move(m, false);
@@ -600,42 +1019,140 @@ impl ChessApp {
             ui.painter().text(label.center(), Align2::CENTER_CENTER, format!("Revisando jugada {ply}"), FontId::proportional(13.5), Color32::WHITE);
         }
 
-        let status = self.game.status();
-        if live && status.is_over() && !self.board.is_animating() {
-            self.game_over_banner(ui, board_rect, status);
+        if live && self.phase == Phase::Setup && ending.is_none() {
+            self.setup_banner(ui, board_rect);
+        } else if let Some(ending) = ending.filter(|_| live && !self.board.is_animating()) {
+            self.game_over_banner(ui, board_rect, ending);
         }
     }
 
-    fn game_over_banner(&mut self, ui: &mut Ui, board_rect: egui::Rect, status: GameStatus) {
-        let rect = egui::Rect::from_center_size(board_rect.center(), vec2((board_rect.width() * 0.62).max(260.0), 130.0));
+    fn setup_banner(&mut self, ui: &mut Ui, board_rect: egui::Rect) {
+        ui.painter().rect_filled(board_rect, CornerRadius::ZERO, Color32::from_black_alpha(80));
+        let rect = egui::Rect::from_center_size(board_rect.center(), vec2((board_rect.width() * 0.6).max(280.0), 128.0));
         let painter = ui.painter();
         painter.rect_filled(rect.translate(vec2(0.0, 4.0)), CornerRadius::same(14), Color32::from_black_alpha(120));
         painter.rect_filled(rect, CornerRadius::same(14), Color32::from_rgba_unmultiplied(28, 29, 34, 240));
         painter.rect_stroke(rect, CornerRadius::same(14), Stroke::new(1.5, ACCENT), StrokeKind::Inside);
-        let title = match status.winner() {
+        let white = self.settings.player_name(Color::White);
+        let black = self.settings.player_name(Color::Black);
+        painter.text(rect.center_top() + vec2(0.0, 24.0), Align2::CENTER_CENTER, format!("{white}  vs  {black}"), FontId::proportional(17.0), Color32::WHITE);
+        let time = match self.settings.time_mode {
+            TimeMode::PerMove => format!("{:.1} s por jugada para los motores", self.settings.time_per_move),
+            TimeMode::Clock => format!("Reloj {}", format_preset((self.settings.clock_minutes, self.settings.clock_increment))),
+        };
+        painter.text(rect.center_top() + vec2(0.0, 48.0), Align2::CENTER_CENTER, time, FontId::proportional(13.5), MUTED);
+        let button = egui::Rect::from_center_size(rect.center_bottom() - vec2(0.0, 30.0), vec2(160.0, 36.0));
+        let start = egui::Button::new(RichText::new("▶  Empezar").size(16.0).strong().color(Color32::BLACK)).fill(ACCENT);
+        if ui.put(button, start).clicked() {
+            self.start_game();
+        }
+    }
+
+    fn game_over_banner(&mut self, ui: &mut Ui, board_rect: egui::Rect, ending: Ending) {
+        let rect = egui::Rect::from_center_size(board_rect.center(), vec2((board_rect.width() * 0.62).max(280.0), 130.0));
+        let painter = ui.painter();
+        painter.rect_filled(rect.translate(vec2(0.0, 4.0)), CornerRadius::same(14), Color32::from_black_alpha(120));
+        painter.rect_filled(rect, CornerRadius::same(14), Color32::from_rgba_unmultiplied(28, 29, 34, 240));
+        painter.rect_stroke(rect, CornerRadius::same(14), Stroke::new(1.5, ACCENT), StrokeKind::Inside);
+        let title = match ending.winner() {
             Some(c) => format!("Ganan las {}", color_name(c).to_lowercase()),
             None => "Tablas".to_string(),
         };
         painter.text(rect.center_top() + vec2(0.0, 26.0), Align2::CENTER_CENTER, title, FontId::proportional(24.0), Color32::WHITE);
-        painter.text(rect.center_top() + vec2(0.0, 54.0), Align2::CENTER_CENTER, status.description(), FontId::proportional(14.0), MUTED);
+        painter.text(rect.center_top() + vec2(0.0, 54.0), Align2::CENTER_CENTER, ending.description(), FontId::proportional(14.0), MUTED);
         let button = egui::Rect::from_center_size(rect.center_bottom() - vec2(0.0, 28.0), vec2(150.0, 32.0));
         if ui.put(button, egui::Button::new(RichText::new("Nueva partida").size(15.0).strong())).clicked() {
             self.new_game();
         }
     }
 
-    fn settings_menu(&mut self, ui: &mut Ui) {
-        ui.menu_button("⚙  Opciones", |ui| {
-            ui.label(RichText::new("Tablero").color(MUTED));
-            for theme in BoardTheme::ALL {
-                ui.radio_value(&mut self.settings.theme, theme, theme.name());
-            }
-            ui.separator();
-            ui.checkbox(&mut self.settings.show_coordinates, "Coordenadas");
-            ui.checkbox(&mut self.settings.show_legal_moves, "Mostrar jugadas legales");
-            ui.checkbox(&mut self.settings.show_eval_bar, "Barra de evaluación");
+    fn top_menus(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.menu_button("⚙  Opciones", |ui| {
+                ui.label(RichText::new("Tablero").color(MUTED));
+                for theme in BoardTheme::ALL {
+                    ui.radio_value(&mut self.settings.theme, theme, theme.name());
+                }
+                ui.separator();
+                ui.checkbox(&mut self.settings.show_coordinates, "Coordenadas");
+                ui.checkbox(&mut self.settings.show_legal_moves, "Mostrar jugadas legales");
+                ui.checkbox(&mut self.settings.show_eval_bar, "Barra de evaluación");
+                ui.checkbox(&mut self.settings.show_engine_arrow, "Flecha con la jugada que piensa el motor");
+            });
+            ui.menu_button("📄  Partida", |ui| {
+                if ui.button("Copiar FEN").clicked() {
+                    let ply = self.view_ply.unwrap_or(self.game.ply());
+                    ui.ctx().copy_text(pgn::to_fen(self.game.position_at(ply)));
+                    self.notice = Some("FEN copiada al portapapeles".into());
+                    ui.close();
+                }
+                if ui.button("Copiar PGN").clicked() {
+                    ui.ctx().copy_text(self.pgn_text());
+                    self.notice = Some("PGN copiado al portapapeles".into());
+                    ui.close();
+                }
+                if ui.button("Guardar PGN").on_hover_text(games_dir().display().to_string()).clicked() {
+                    self.save_pgn();
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button("Cargar FEN o PGN…").clicked() {
+                    self.io = IoDialog { open: true, ..Default::default() };
+                    ui.close();
+                }
+            });
         });
     }
+
+    fn io_dialog(&mut self, ctx: &egui::Context) {
+        if !self.io.open {
+            return;
+        }
+        let mut open = true;
+        let mut loaded = None;
+        egui::Window::new("Cargar FEN o PGN")
+            .open(&mut open)
+            .collapsible(false)
+            .default_width(480.0)
+            .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.label(RichText::new("Pega una posición FEN o una partida PGN (Cmd+V / Ctrl+V).").color(MUTED));
+                ui.add(egui::TextEdit::multiline(&mut self.io.text).desired_rows(10).desired_width(f32::INFINITY).code_editor());
+                if let Some(err) = &self.io.error {
+                    ui.label(RichText::new(err).color(Color32::from_rgb(255, 120, 110)));
+                }
+                ui.horizontal(|ui| {
+                    if ui.button(RichText::new("Cargar").strong()).clicked() {
+                        match pgn::read_game(&self.io.text) {
+                            Ok(game) => loaded = Some(game),
+                            Err(e) => self.io.error = Some(e),
+                        }
+                    }
+                    if ui.button("Cancelar").clicked() {
+                        self.io.open = false;
+                    }
+                });
+            });
+        if let Some(game) = loaded {
+            let plies = game.ply();
+            self.load_game(game);
+            self.notice = Some(format!("Partida cargada ({plies} medias jugadas). Pulsa Empezar para continuar."));
+            self.io.open = false;
+        }
+        self.io.open &= open;
+    }
+}
+
+fn clock_widget(ui: &mut Ui, remaining: Duration, running: bool) {
+    let low = remaining < Duration::from_secs(10);
+    let (fill, text_color) = match (running, low) {
+        (true, true) => (Color32::from_rgb(200, 60, 50), Color32::WHITE),
+        (true, false) => (ACCENT, Color32::BLACK),
+        (false, _) => (Color32::from_rgb(54, 56, 64), if low { Color32::from_rgb(255, 120, 110) } else { Color32::WHITE }),
+    };
+    Frame::new().fill(fill).corner_radius(CornerRadius::same(6)).inner_margin(Margin::symmetric(10, 3)).show(ui, |ui| {
+        ui.label(RichText::new(format_clock(remaining)).monospace().size(17.0).strong().color(text_color));
+    });
 }
 
 /// Barra vertical de evaluacion (blancas abajo salvo que el tablero este girado).
@@ -731,11 +1248,13 @@ fn setup_style(ctx: &egui::Context) {
 
 impl eframe::App for ChessApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.tick_clock();
         self.poll_engine();
+        self.poll_hint();
         self.handle_keys(ctx);
         self.maybe_start_engine(ctx);
-        if self.job.is_some() {
-            // refresca el cronometro de "pensando"
+        if self.job.is_some() || self.hint_job.is_some() || self.clock_running() {
+            // refresca el cronometro de "pensando" y el reloj
             ctx.request_repaint_after(Duration::from_millis(100));
         }
 
@@ -748,10 +1267,13 @@ impl eframe::App for ChessApp {
         egui::CentralPanel::default()
             .frame(Frame::new().fill(APP_BG).inner_margin(Margin::same(18)))
             .show(ctx, |ui| {
-                let menu_rect = egui::Rect::from_min_size(ui.max_rect().min, vec2(140.0, 26.0));
-                ui.scope_builder(egui::UiBuilder::new().max_rect(menu_rect), |ui| self.settings_menu(ui));
+                // los menus ocupan su propia fila y el tablero se coloca debajo
+                self.top_menus(ui);
+                ui.add_space(8.0);
                 self.board_area(ui);
             });
+
+        self.io_dialog(ctx);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {

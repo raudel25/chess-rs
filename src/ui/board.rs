@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Image, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, vec2,
+    self, Align2, Color32, CornerRadius, FontId, Image, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, vec2,
 };
 use serde::{Deserialize, Serialize};
 use shakmaty::{Chess, Color, File, Move, Piece, Position, Rank, Role, Square};
@@ -48,6 +48,8 @@ pub struct BoardOptions {
     pub show_legal_moves: bool,
     /// El humano puede mover las piezas de este color.
     pub interactive: Option<Color>,
+    /// Flechas a dibujar sobre el tablero (pista, jugada que piensa el motor).
+    pub arrows: Vec<(Move, Color32)>,
 }
 
 #[derive(Default)]
@@ -135,6 +137,21 @@ fn displacements(m: Move) -> Vec<(Square, Square)> {
 /// La jugada va de `from` a `to`, aceptando para el enroque tanto la casilla final del rey como la de la torre.
 fn goes_to(m: &Move, from: Square, to: Square) -> bool {
     m.from() == Some(from) && (destination(*m) == to || m.to() == to)
+}
+
+/// Flecha de casilla a casilla, con la punta en el centro de la casilla de destino.
+fn draw_arrow(painter: &Painter, from: Pos2, to: Pos2, square: f32, color: Color32) {
+    let delta = to - from;
+    if delta.length() < 1.0 {
+        return;
+    }
+    let dir = delta.normalized();
+    let normal = vec2(-dir.y, dir.x);
+    let head_len = square * 0.38;
+    let shaft_end = to - dir * head_len;
+    painter.line_segment([from + dir * square * 0.12, shaft_end], Stroke::new(square * 0.15, color));
+    let half_head = square * 0.22;
+    painter.add(Shape::convex_polygon(vec![to, shaft_end + normal * half_head, shaft_end - normal * half_head], color, Stroke::NONE));
 }
 
 /// Dibuja el tablero en `rect`. Devuelve la jugada que haya completado el humano.
@@ -248,6 +265,12 @@ pub fn show(
             }
         }
         ui.ctx().request_repaint();
+    }
+
+    for &(m, color) in &opts.arrows {
+        if let Some(from) = m.from() {
+            draw_arrow(&painter, geo.square_rect(from).center(), geo.square_rect(destination(m)).center(), geo.square, color);
+        }
     }
 
     let mut result = None;

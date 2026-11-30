@@ -4,9 +4,10 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use rand::Rng;
 use shakmaty::{Chess, Move, Position, Role};
 
-use crate::engine::{Engine, GameContext, Score, SearchInfo, hash};
+use crate::engine::{Engine, GameContext, MAX_LEVEL, Score, SearchInfo, hash};
 use crate::eval::{INF, MATE_SCORE, MATE_THRESHOLD, evaluate_static, piece_value};
 
 const MAX_PLY: usize = 128;
@@ -113,6 +114,10 @@ pub struct AlphaBeta {
     stopped: bool,
     /// Hashes de la partida + del camino actual de la busqueda.
     path: Vec<u64>,
+    /// Nodos maximos por busqueda (niveles de juego).
+    max_nodes: u64,
+    /// Ultima profundidad completada en la busqueda actual.
+    completed_depth: i32,
 }
 
 impl Default for AlphaBeta {
@@ -131,6 +136,8 @@ impl AlphaBeta {
             deadline: None,
             stopped: false,
             path: Vec::new(),
+            max_nodes: u64::MAX,
+            completed_depth: 0,
         }
     }
 
@@ -163,6 +170,7 @@ impl AlphaBeta {
         }
 
         let mut iteration_times: Vec<Duration> = Vec::new();
+        self.completed_depth = 0;
         for depth in 1..MAX_PLY as i32 {
             let iteration_start = Instant::now();
             let (score, mv, complete) = match self.root(pos, depth, best, stop) {
@@ -179,6 +187,9 @@ impl AlphaBeta {
                 best: Some(best),
                 elapsed: start.elapsed(),
             });
+            if complete {
+                self.completed_depth = depth;
+            }
             // un mate encontrado no mejora con mas profundidad
             if !complete || score.abs() >= MATE_THRESHOLD {
                 break;
@@ -228,7 +239,9 @@ impl AlphaBeta {
     }
 
     fn check_time(&mut self, stop: &AtomicBool) {
-        if self.nodes % TIME_CHECK_INTERVAL == 0
+        if self.nodes >= self.max_nodes {
+            self.stopped = true;
+        } else if self.nodes % TIME_CHECK_INTERVAL == 0
             && (stop.load(Ordering::Relaxed) || self.deadline.is_some_and(|d| Instant::now() >= d))
         {
             self.stopped = true;
@@ -397,6 +410,39 @@ impl AlphaBeta {
         alpha
     }
 
+    /// Valor exacto de cada jugada legal a la profundidad dada (los niveles bajos eligen entre ellas).
+    /// Devuelve `None` si se agotan los nodos o el tiempo antes de puntuarlas todas: una lista
+    /// parcial podria no incluir la mejor jugada.
+    pub fn root_scores(
+        &mut self,
+        pos: &Chess,
+        history: &[u64],
+        depth: i32,
+        max_nodes: u64,
+        deadline: Instant,
+        stop: &AtomicBool,
+    ) -> Option<Vec<(Move, i32)>> {
+        self.deadline = Some(deadline);
+        self.stopped = false;
+        self.nodes = 0;
+        self.max_nodes = max_nodes;
+        self.path = history.to_vec();
+        let h = hash(pos);
+        let mut scores = Vec::new();
+        for m in pos.legal_moves() {
+            let mut child = pos.clone();
+            child.play_unchecked(m);
+            self.path.push(h);
+            let score = -self.negamax(&child, depth - 1, -INF, INF, 1, stop);
+            self.path.pop();
+            if self.stopped {
+                return None;
+            }
+            scores.push((m, score));
+        }
+        Some(scores)
+    }
+
     /// Evaluacion con quiescence search, sin limite de tiempo (la usa MCTS).
     /// Devuelve centipeones desde la perspectiva del jugador que mueve.
     pub fn quiescence_eval(&mut self, pos: &Chess) -> i32 {
@@ -431,18 +477,63 @@ impl AlphaBeta {
     }
 }
 
+/// Nodos maximos por jugada y margen de error (centipeones) de cada nivel, del 1 al 9.
+/// Limitar nodos en lugar de profundidad hace que la fuerza crezca de forma gradual: una jugada
+/// mas de profundidad es un salto demasiado grande entre niveles. En el 10 no hay limites.
+const LEVELS: [(u64, i32); 9] = [
+    (400, 250),
+    (700, 200),
+    (1_200, 160),
+    (2_000, 125),
+    (3_500, 95),
+    (6_000, 70),
+    (10_000, 50),
+    (17_000, 30),
+    (30_000, 15),
+];
+
+/// Profundidad maxima a la que se puntuan todas las jugadas en los niveles bajos. Sin tope, la tabla
+/// de transposicion permite completar profundidades cada vez mayores con pocos nodos y el coste de
+/// puntuar cada jugada a esa profundidad puede crecer sin control.
+const MAX_SCORES_DEPTH: i32 = 6;
+/// Nodos para puntuar las jugadas, en multiplos del presupuesto del nivel (con un minimo).
+const SCORES_NODES_FACTOR: u64 = 20;
+const MIN_SCORES_NODES: u64 = 20_000;
+
+/// Elige al azar entre las jugadas que no son peores que la mejor en mas de `margin`
+/// centipeones, con mas probabilidad cuanto mejores son: imita los errores de un humano.
+/// Nunca elige una jugada que pierda por mate si hay alternativa.
+fn pick_with_margin(scores: &[(Move, i32)], margin: i32, rng: &mut impl Rng) -> Option<Move> {
+    let best = scores.iter().map(|&(_, s)| s).max()?;
+    let candidates: Vec<(Move, f64)> = scores
+        .iter()
+        .filter(|&&(_, s)| s >= best - margin && (s > -MATE_THRESHOLD || s == best))
+        .map(|&(m, s)| (m, (-(best - s) as f64 / (margin as f64 / 3.0).max(1.0)).exp()))
+        .collect();
+    let total: f64 = candidates.iter().map(|(_, w)| w).sum();
+    let mut target = rng.random_range(0.0..total);
+    for &(m, w) in &candidates {
+        if target < w {
+            return Some(m);
+        }
+        target -= w;
+    }
+    candidates.last().map(|&(m, _)| m)
+}
+
 /// Jugador MiniMax.
 pub struct MiniMaxEngine {
     search: AlphaBeta,
+    level: u8,
 }
 
 impl MiniMaxEngine {
     pub fn new() -> MiniMaxEngine {
-        MiniMaxEngine { search: AlphaBeta::new() }
+        MiniMaxEngine { search: AlphaBeta::new(), level: MAX_LEVEL }
     }
 
     pub fn with_eval(evaluate: EvalFn) -> MiniMaxEngine {
-        MiniMaxEngine { search: AlphaBeta::new().with_eval(evaluate) }
+        MiniMaxEngine { search: AlphaBeta::new().with_eval(evaluate), level: MAX_LEVEL }
     }
 }
 
@@ -464,10 +555,58 @@ impl Engine for MiniMaxEngine {
         stop: &AtomicBool,
         report: &mut dyn FnMut(SearchInfo),
     ) -> Option<Move> {
-        self.search.search(ctx.pos, ctx.history, limit, stop, report)
+        if self.level >= MAX_LEVEL {
+            self.search.max_nodes = u64::MAX;
+            return self.search.search(ctx.pos, ctx.history, limit, stop, report);
+        }
+        let start = Instant::now();
+        let (nodes, margin) = LEVELS[self.level.max(1) as usize - 1];
+        self.search.max_nodes = nodes;
+        let best = self.search.search(ctx.pos, ctx.history, limit, stop, report)?;
+        // la busqueda anterior deja la tabla de transposicion llena: puntuar cada jugada a la
+        // profundidad alcanzada suele ser barato, pero se limita por si acaso
+        let depth = self.search.completed_depth.clamp(1, MAX_SCORES_DEPTH);
+        let budget = (nodes * SCORES_NODES_FACTOR).max(MIN_SCORES_NODES);
+        let scores = self.search.root_scores(ctx.pos, ctx.history, depth, budget, start + limit, stop);
+        Some(scores.and_then(|s| pick_with_margin(&s, margin, &mut rand::rng())).unwrap_or(best))
     }
 
     fn reset(&mut self) {
         self.search = AlphaBeta::new().with_eval(self.search.evaluate);
+    }
+
+    fn set_level(&mut self, level: u8) {
+        self.level = level.clamp(1, MAX_LEVEL);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rand::SeedableRng;
+    use rand::rngs::StdRng;
+    use shakmaty::Square;
+
+    fn mv(to: Square) -> Move {
+        Move::Normal { role: Role::Knight, from: Square::B1, capture: None, to, promotion: None }
+    }
+
+    #[test]
+    fn margin_never_picks_moves_far_from_the_best() {
+        let scores = [(mv(Square::A3), 50), (mv(Square::C3), 20), (mv(Square::D2), -300), (mv(Square::A3), -MATE_SCORE + 3)];
+        let mut rng = StdRng::seed_from_u64(1);
+        for _ in 0..200 {
+            let m = pick_with_margin(&scores, 40, &mut rng).unwrap();
+            assert!(m.to() == Square::A3 || m.to() == Square::C3);
+        }
+    }
+
+    #[test]
+    fn margin_avoids_getting_mated() {
+        let scores = [(mv(Square::A3), 10), (mv(Square::C3), -MATE_SCORE + 2)];
+        let mut rng = StdRng::seed_from_u64(2);
+        for _ in 0..100 {
+            assert_eq!(pick_with_margin(&scores, 1_000_000, &mut rng).unwrap().to(), Square::A3);
+        }
     }
 }

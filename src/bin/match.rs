@@ -22,12 +22,14 @@ struct Options {
     max_plies: usize,
     random_plies: usize,
     threads: usize,
-    skill: u8,
+    /// Niveles de los motores `--white` y `--black` (alternan colores).
+    level_a: u8,
+    level_b: u8,
     mcts: MctsParams,
 }
 
 const USAGE: &str = "uso: match [--white MOTOR] [--black MOTOR] [--games N] [--time SEG] [--max-plies N]
-             [--random-plies N] [--threads N] [--skill 0-20]
+             [--random-plies N] [--threads N] [--white-level 1-10] [--black-level 1-10]
              [--c-puct X] [--minimax-weight X] [--value-scale X] [--prior-temperature X]
 motores: random, greedy, minimax, mcts, stockfish";
 
@@ -40,7 +42,8 @@ fn parse_args() -> Result<Options, String> {
         max_plies: 300,
         random_plies: 2,
         threads: 1,
-        skill: 20,
+        level_a: chess_rs::MAX_LEVEL,
+        level_b: chess_rs::MAX_LEVEL,
         mcts: MctsParams::default(),
     };
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -61,7 +64,8 @@ fn parse_args() -> Result<Options, String> {
             "--max-plies" => o.max_plies = num()? as usize,
             "--random-plies" => o.random_plies = num()? as usize,
             "--threads" => o.threads = (num()? as usize).max(1),
-            "--skill" => o.skill = num()? as u8,
+            "--white-level" => o.level_a = num()? as u8,
+            "--black-level" => o.level_b = num()? as u8,
             "--c-puct" => o.mcts.c_puct = num()? as f32,
             "--minimax-weight" => o.mcts.minimax_weight = num()? as f32,
             "--value-scale" => o.mcts.value_scale = num()? as f32,
@@ -76,11 +80,13 @@ fn parse_args() -> Result<Options, String> {
     Ok(o)
 }
 
-fn create(kind: PlayerKind, o: &Options) -> Box<dyn Engine> {
+fn create(kind: PlayerKind, level: u8, o: &Options) -> Box<dyn Engine> {
     if kind == PlayerKind::Mcts {
-        return Box::new(MctsEngine::with_params(o.mcts));
+        let mut engine = MctsEngine::with_params(o.mcts);
+        engine.set_level(level);
+        return Box::new(engine);
     }
-    kind.create_engine(o.skill).unwrap_or_else(|e| panic!("{e}")).expect("no es humano")
+    kind.create_engine(level).unwrap_or_else(|e| panic!("{e}")).expect("no es humano")
 }
 
 #[derive(Default)]
@@ -99,8 +105,9 @@ fn play_game(index: usize, o: &Options, stats: &Mutex<Stats>) {
     // los colores alternan; cada pareja de partidas comparte apertura
     let a_is_white = index % 2 == 0;
     let (white_kind, black_kind) = if a_is_white { (o.white, o.black) } else { (o.black, o.white) };
-    let mut white = create(white_kind, o);
-    let mut black = create(black_kind, o);
+    let (white_level, black_level) = if a_is_white { (o.level_a, o.level_b) } else { (o.level_b, o.level_a) };
+    let mut white = create(white_kind, white_level, o);
+    let mut black = create(black_kind, black_level, o);
 
     let mut game = Game::default();
     let mut rng = StdRng::seed_from_u64((index / 2) as u64);

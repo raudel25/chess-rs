@@ -82,4 +82,41 @@ pub trait Engine: Send {
 
     /// Se llama al empezar una partida nueva o al deshacer jugadas.
     fn reset(&mut self) {}
+
+    /// Nivel de juego entre 1 y `MAX_LEVEL` (fuerza completa). Los motores sin niveles lo ignoran.
+    fn set_level(&mut self, _level: u8) {}
+}
+
+/// Nivel de fuerza completa.
+pub const MAX_LEVEL: u8 = 10;
+
+/// Maximo por defecto que piensa un motor por jugada con reloj: mas tiempo apenas lo hace mas fuerte
+/// contra una persona y la partida se vuelve lenta (con 60 minutos llegaba a ~2 minutos por jugada).
+pub const DEFAULT_MAX_MOVE_TIME: Duration = Duration::from_secs(5);
+
+/// Tiempo para una jugada cuando se juega con reloj: se reparte como si quedaran ~40 jugadas, se
+/// aprovecha la mitad del incremento y nunca se pasa de `max` ni de la mitad de lo que queda.
+pub fn allocate_time(remaining: Duration, increment: Duration, max: Duration) -> Duration {
+    let planned = (remaining / 40 + increment / 2).min(max);
+    let cap = (remaining / 2).saturating_sub(Duration::from_millis(30));
+    planned.min(cap).max(Duration::from_millis(20))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allocate_time_spreads_the_clock() {
+        let max = DEFAULT_MAX_MOVE_TIME;
+        // 3 minutos sin incremento: 4,5 s
+        assert_eq!(allocate_time(Duration::from_secs(180), Duration::ZERO, max), Duration::from_millis(4_500));
+        // 1+2: 1,5 s + la mitad del incremento
+        assert_eq!(allocate_time(Duration::from_secs(60), Duration::from_secs(2), max), Duration::from_millis(2_500));
+        // con mucho tiempo, nunca mas del maximo
+        assert_eq!(allocate_time(Duration::from_secs(3600), Duration::from_secs(10), max), max);
+        assert_eq!(allocate_time(Duration::from_secs(3600), Duration::ZERO, Duration::from_secs(30)), Duration::from_secs(30));
+        // con poco tiempo no se gasta mas de la mitad
+        assert!(allocate_time(Duration::from_secs(1), Duration::from_secs(5), max) <= Duration::from_millis(470));
+    }
 }

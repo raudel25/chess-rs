@@ -10,7 +10,12 @@ use shakmaty::fen::Fen;
 use shakmaty::uci::UciMove;
 use shakmaty::{CastlingMode, EnPassantMode, Move};
 
-use crate::engine::{Engine, GameContext, Score, SearchInfo};
+use crate::engine::{Engine, GameContext, MAX_LEVEL, Score, SearchInfo};
+
+/// Nivel 1-10 a "Skill Level" de Stockfish (0-20).
+fn skill_for_level(level: u8) -> u8 {
+    ((level.clamp(1, MAX_LEVEL) as u32 - 1) * 20 / (MAX_LEVEL as u32 - 1)) as u8
+}
 
 /// Busca el ejecutable: `STOCKFISH_PATH`, el `PATH` o las rutas habituales.
 pub fn find_stockfish() -> Option<PathBuf> {
@@ -33,8 +38,9 @@ pub struct StockfishEngine {
 }
 
 impl StockfishEngine {
-    /// Arranca Stockfish con un nivel de habilidad entre 0 y 20.
-    pub fn new(skill: u8) -> Result<StockfishEngine, String> {
+    /// Arranca Stockfish con un nivel de juego entre 1 y `MAX_LEVEL`.
+    pub fn new(level: u8) -> Result<StockfishEngine, String> {
+        let skill = skill_for_level(level);
         let path = find_stockfish().ok_or("no se encontro el ejecutable de Stockfish (instalalo o define STOCKFISH_PATH)")?;
         let mut process = Command::new(&path)
             .stdin(Stdio::piped())
@@ -151,6 +157,11 @@ impl Engine for StockfishEngine {
 
     fn reset(&mut self) {
         let _ = self.send("ucinewgame");
+    }
+
+    fn set_level(&mut self, level: u8) {
+        self.skill = skill_for_level(level);
+        let _ = self.send(&format!("setoption name Skill Level value {}", self.skill));
     }
 }
 

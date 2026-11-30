@@ -4,10 +4,11 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use rand::Rng;
 use shakmaty::{Chess, Move, Position};
 
 use crate::alphabeta::AlphaBeta;
-use crate::engine::{Engine, GameContext, Score, SearchInfo, hash};
+use crate::engine::{Engine, GameContext, MAX_LEVEL, Score, SearchInfo, hash};
 
 const NONE: u32 = u32::MAX;
 const WIN: i8 = 1;
@@ -100,7 +101,15 @@ pub struct Mcts {
     evaluator: AlphaBeta,
     /// Hashes de la partida + del camino de la iteracion actual.
     path: Vec<u64>,
+    /// Iteraciones maximas por jugada (niveles de juego).
+    max_iterations: u64,
+    /// Temperatura de la eleccion final: 0 juega la mas visitada; mayor, mas al azar.
+    temperature: f32,
 }
+
+/// Iteraciones maximas y temperatura de cada nivel, del 1 al 9. En el 10 no hay limite ni azar.
+const LEVELS: [(u64, f32); 9] =
+    [(30, 1.5), (60, 1.2), (120, 1.0), (250, 0.8), (500, 0.6), (1_000, 0.45), (2_000, 0.3), (4_000, 0.2), (8_000, 0.1)];
 
 impl Default for Mcts {
     fn default() -> Self {
@@ -117,7 +126,16 @@ impl Mcts {
             root_moves: Vec::new(),
             evaluator: AlphaBeta::new(),
             path: Vec::new(),
+            max_iterations: u64::MAX,
+            temperature: 0.0,
         }
+    }
+
+    pub fn set_level(&mut self, level: u8) {
+        (self.max_iterations, self.temperature) = match level.clamp(1, MAX_LEVEL) {
+            MAX_LEVEL => (u64::MAX, 0.0),
+            l => LEVELS[l as usize - 1],
+        };
     }
 
     pub fn clear(&mut self) {
@@ -172,6 +190,7 @@ impl Mcts {
         let mut iterations = 0u64;
         let mut last_report = start;
         while start.elapsed() < limit
+            && iterations < self.max_iterations
             && !stop.load(Ordering::Relaxed)
             && self.nodes[self.root as usize].proven == 0
         {
@@ -183,7 +202,7 @@ impl Mcts {
             }
         }
 
-        let best = self.best_child(self.root);
+        let best = if self.temperature > 0.0 { self.sample_child(self.root) } else { self.best_child(self.root) };
         report(self.info(iterations, start));
         let mv = self.nodes[best].mv;
         self.root = best as u32;
@@ -226,6 +245,32 @@ impl Mcts {
             .max_by(|a, b| key(a).partial_cmp(&key(b)).unwrap())
             .or_else(|| children.max_by(|a, b| key(a).partial_cmp(&key(b)).unwrap()))
             .expect("la raiz tiene hijos")
+    }
+
+    /// Eleccion al azar con probabilidad proporcional a visitas^(1/temperatura), para los niveles bajos.
+    /// Un mate demostrado se juega siempre, y una jugada que pierde por mate nunca si hay otra.
+    fn sample_child(&self, node: u32) -> usize {
+        let children = self.nodes[node as usize].children();
+        if let Some(c) = children.clone().find(|&c| self.nodes[c].proven == WIN) {
+            return c;
+        }
+        let weights: Vec<(usize, f64)> = children
+            .filter(|&c| self.nodes[c].proven != LOSS)
+            .map(|c| (c, (self.nodes[c].visits as f64).powf(1.0 / self.temperature as f64)))
+            .filter(|&(_, w)| w > 0.0)
+            .collect();
+        let total: f64 = weights.iter().map(|(_, w)| w).sum();
+        if total <= 0.0 {
+            return self.best_child(node);
+        }
+        let mut target = rand::rng().random_range(0.0..total);
+        for &(c, w) in &weights {
+            if target < w {
+                return c;
+            }
+            target -= w;
+        }
+        weights.last().map_or_else(|| self.best_child(node), |&(c, _)| c)
     }
 
     fn select_child(&self, node: usize) -> usize {
@@ -426,5 +471,9 @@ impl Engine for MctsEngine {
 
     fn reset(&mut self) {
         self.mcts.clear();
+    }
+
+    fn set_level(&mut self, level: u8) {
+        self.mcts.set_level(level);
     }
 }
