@@ -3,6 +3,7 @@ name = "chess-rs"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.87"
+default-run = "chess-rs"
 description = "Ajedrez con motores MiniMax (alfa-beta) y Monte Carlo Tree Search, con interfaz en egui"
 license = "MIT"
 
