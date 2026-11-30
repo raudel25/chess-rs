@@ -44,6 +44,15 @@ A library (`src/lib.rs`) plus two binaries: the interface (`src/main.rs` + `src/
   - Check marks are synced every frame and the menu is rebuilt when the language changes.
   - `muda` is a macOS-only dependency because it needs GTK on Linux. There the menus stay inside the window (`top_menus`).
 
+## Branches, CI and releases
+
+- `develop` is the working branch (default on GitHub). `main` only receives releases.
+- `.github/workflows/ci.yml`: build and tests on Linux and macOS, on every push (except `main`) and on every pull request. It is also called by the release workflow.
+- `.github/workflows/release.yml`: on every push to `main`, if the version in `Cargo.toml` has no tag yet, it runs the tests, builds `Chess.app` (zip) and the Linux package (tar.gz), and publishes the GitHub release `vX.Y.Z` with the notes of that version from `CHANGELOG.md`.
+- To release, use the `/release` skill (`.claude/skills/release/`) or `scripts/release.sh <major|minor|patch|X.Y.Z> [--dry-run]` from a clean `develop` in sync with origin. The script bumps the version, dates the changelog, runs the tests, merges `develop` into `main` and pushes both. Always confirm with the user before running it without `--dry-run`.
+- Keep `## [Unreleased]` in `CHANGELOG.md` up to date as changes land: it becomes the release notes.
+- macOS runner minutes count 10× in private repositories; keep the workflows lean.
+
 ## Platforms
 
 - **macOS:** `scripts/bundle-macos.sh` builds the `.app` (`packaging/macos/Info.plist`, `.icns` icon made with `iconutil`, ad-hoc signature). An app opened from Finder has neither `LANG` nor the terminal's `PATH`: that is why the language is read from `AppleLanguages` and Stockfish is also looked up in `/opt/homebrew/bin`.

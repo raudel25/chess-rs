@@ -136,6 +136,13 @@ Tactical positions (mate in 1 for each color, mate in 2 with a queen sacrifice, 
 | `examples/budget_depth.rs` | Depth reached by each level (to calibrate the levels) |
 | `examples/make_puzzles.rs`, `examples/verify_puzzles.rs` | Puzzle generation and verification |
 
+## Development
+
+- `develop` is the working branch and `main` holds the released versions.
+- GitHub Actions builds and tests every push and pull request on Linux and macOS.
+- A push to `main` publishes the release: the version in `Cargo.toml` becomes the tag `vX.Y.Z`, with the macOS app, the Linux package and the notes of that version from the changelog.
+- Releases are made with `scripts/release.sh <major|minor|patch|X.Y.Z> [--dry-run]` from `develop` (or the `/release` skill in Claude Code). Changes are recorded in the `[Unreleased]` section of `CHANGELOG.md` as they land.
+
 ## Credits
 
 Pieces and icon: [Cburnett](https://commons.wikimedia.org/wiki/Category:SVG_chess_pieces) set (Wikimedia Commons), licensed GFDL / BSD / GPL. Chess rules: [shakmaty](https://github.com/niklasf/shakmaty).

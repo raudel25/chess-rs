@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installs chess-rs for the current user: binary, icons and menu entry (.desktop).
 # PREFIX defaults to ~/.local. With --uninstall the same files are removed.
+# From the source tree it builds the binary; from a release package it uses the included one.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -16,9 +17,14 @@ if [[ "${1:-}" == "--uninstall" ]]; then
     exit 0
 fi
 
-cargo build --release
+if [[ -f chess-rs && -x chess-rs ]]; then
+    binary=chess-rs  # release package
+else
+    cargo build --release
+    binary=target/release/chess-rs
+fi
 
-install -Dm755 target/release/chess-rs "$prefix/bin/chess-rs"
+install -Dm755 "$binary" "$prefix/bin/chess-rs"
 for size in "${sizes[@]}"; do
     install -Dm644 "assets/icon/icon_${size}.png" "$prefix/share/icons/hicolor/${size}x${size}/apps/chess-rs.png"
 done
