@@ -102,6 +102,21 @@ fn mcts_reuses_tree_across_moves() {
 }
 
 #[test]
+fn engines_move_in_repeated_position() {
+    // la posicion inicial aparece por segunda vez: no es tablas todavia y hay que jugar
+    let mut game = Game::default();
+    for uci_move in ["g1f3", "g8f6", "f3g1", "f6g8"] {
+        let m = UciMove::from_ascii(uci_move.as_bytes()).unwrap().to_move(game.current()).unwrap();
+        assert!(game.play(m));
+    }
+    assert_eq!(game.status(), GameStatus::Ongoing);
+    for mut engine in engines() {
+        let m = engine.choose(&game.context(), Duration::from_millis(200), &AtomicBool::new(false), &mut |_| {});
+        assert!(m.is_some(), "{} no devolvio jugada", engine.name());
+    }
+}
+
+#[test]
 fn eval_detects_mate_for_both_colors() {
     let pos = position(FOOLS_MATE);
     assert_eq!(evaluate_game(&pos, Color::Black), MATE_SCORE);
