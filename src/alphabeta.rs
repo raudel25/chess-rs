@@ -869,15 +869,15 @@ impl AlphaBeta {
 /// Limiting nodes instead of depth makes strength grow gradually: one more ply of depth is too
 /// big a jump between levels. Level 10 has no limits.
 const LEVELS: [(u64, i32); 9] = [
-    (260, 250),
-    (380, 200),
-    (600, 160),
-    (850, 125),
-    (1_300, 95),
-    (1_800, 70),
-    (3_000, 50),
-    (4_000, 30),
-    (8_000, 15),
+    (210, 250),
+    (300, 200),
+    (460, 160),
+    (680, 125),
+    (900, 95),
+    (1_450, 70),
+    (2_400, 50),
+    (3_200, 30),
+    (6_400, 15),
 ];
 
 /// Maximum depth at which every move is scored on the low levels. Without a cap, the transposition

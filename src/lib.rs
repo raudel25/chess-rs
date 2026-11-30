@@ -3,6 +3,7 @@
 pub mod alphabeta;
 pub mod engine;
 pub mod eval;
+mod eval_params;
 pub mod game;
 pub mod mcts;
 pub mod pgn;

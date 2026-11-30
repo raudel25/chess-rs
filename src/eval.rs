@@ -1,12 +1,20 @@
-//! Static evaluation: PeSTO tables per game phase (middlegame and endgame), pawn structure,
-//! bishop pair and rooks on open files.
+//! Static evaluation: a sum of terms (material and square of every piece, pawn structure, bishop
+//! pair, rooks on open files, mobility, king safety and tempo), each with a middlegame and an
+//! endgame weight that are mixed by the game phase.
 //!
-//! PeSTO tables and values (Ronald Friederich, based on Rofchade), taken from
+//! The weights are in `eval_params.rs`, fitted with Texel's method (`examples/texel_tune.rs`) on
+//! positions from self-play games (`examples/texel_data.rs`). The starting point were the PeSTO
+//! tables and values (Ronald Friederich, based on Rofchade):
 //! https://www.chessprogramming.org/PeSTO%27s_Evaluation_Function
+//!
+//! The terms are computed once, in `terms`, for any [`Sink`]: the evaluation adds up the weights,
+//! and [`trace`] records how many times each term appears, which is what the tuner needs.
 
 use std::sync::LazyLock;
 
-use shakmaty::{Bitboard, Board, Chess, Color, File, Position, Role, Square};
+use shakmaty::{Bitboard, Board, Chess, Color, File, Position, Role, Square, attacks};
+
+use crate::eval_params::PARAMS;
 
 pub const MATE_SCORE: i32 = 100_000;
 pub const INF: i32 = 1_000_000;
@@ -26,199 +34,39 @@ pub const fn piece_value(role: Role) -> i32 {
     }
 }
 
-/// Score split into middlegame and endgame parts.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Phased {
-    mg: i32,
-    eg: i32,
+// Layout of the parameters: the index of every term in `PARAMS`.
+/// Material plus square of each piece: `PSQT + 64 * piece + square`, the square seen from the
+/// piece's own side (a1 = 0, so a black pawn on e7 uses e2).
+pub const PSQT: usize = 0;
+pub const DOUBLED_PAWN: usize = PSQT + 6 * 64;
+pub const ISOLATED_PAWN: usize = DOUBLED_PAWN + 1;
+/// Passed pawn, by rank from its own side (8 entries; a pawn is never on the first or last one).
+pub const PASSED_PAWN: usize = ISOLATED_PAWN + 1;
+pub const BISHOP_PAIR: usize = PASSED_PAWN + 8;
+pub const ROOK_OPEN_FILE: usize = BISHOP_PAIR + 1;
+pub const ROOK_SEMI_OPEN_FILE: usize = ROOK_OPEN_FILE + 1;
+/// Squares a knight, bishop, rook or queen (4 entries) can move to: empty or enemy, and not
+/// attacked by an enemy pawn.
+pub const MOBILITY: usize = ROOK_SEMI_OPEN_FILE + 1;
+/// Squares around the enemy king (and its own) attacked by a knight, bishop, rook or queen.
+pub const KING_ATTACK: usize = MOBILITY + 4;
+/// Own pawns in front of the king: its file and the adjacent ones, one or two ranks ahead.
+pub const PAWN_SHIELD: usize = KING_ATTACK + 4;
+/// King on a file without own pawns.
+pub const KING_OPEN_FILE: usize = PAWN_SHIELD + 1;
+/// Bonus for the side to move.
+pub const TEMPO: usize = KING_OPEN_FILE + 1;
+pub const PARAM_COUNT: usize = TEMPO + 1;
+
+/// The current weights (the starting point of the tuner).
+pub fn params() -> &'static [(i32, i32); PARAM_COUNT] {
+    &PARAMS
 }
 
-const fn phased(mg: i32, eg: i32) -> Phased {
-    Phased { mg, eg }
-}
-
-impl std::ops::AddAssign for Phased {
-    fn add_assign(&mut self, other: Phased) {
-        self.mg += other.mg;
-        self.eg += other.eg;
-    }
-}
-
-impl std::ops::Mul<i32> for Phased {
-    type Output = Phased;
-    fn mul(self, n: i32) -> Phased {
-        phased(self.mg * n, self.eg * n)
-    }
-}
-
-const ROLES: [Role; 6] = [Role::Pawn, Role::Knight, Role::Bishop, Role::Rook, Role::Queen, Role::King];
-const MG_VALUE: [i32; 6] = [82, 337, 365, 477, 1025, 0];
-const EG_VALUE: [i32; 6] = [94, 281, 297, 512, 936, 0];
 /// Weight of each piece in the game phase: 24 with all pieces on the board, 0 with none.
 const PHASE_WEIGHT: [i32; 6] = [0, 1, 1, 2, 4, 0];
-const MAX_PHASE: i32 = 24;
-
-const DOUBLED_PAWN: Phased = phased(-10, -20);
-const ISOLATED_PAWN: Phased = phased(-12, -15);
-/// Passed pawn bonus by rank, counted from its own side.
-const PASSED_PAWN: [Phased; 8] = [
-    phased(0, 0),
-    phased(0, 10),
-    phased(5, 15),
-    phased(10, 25),
-    phased(20, 45),
-    phased(35, 75),
-    phased(60, 120),
-    phased(0, 0),
-];
-const BISHOP_PAIR: Phased = phased(30, 50);
-const ROOK_OPEN_FILE: Phased = phased(25, 10);
-const ROOK_SEMI_OPEN_FILE: Phased = phased(12, 6);
-
-// Tables from White's point of view with rank 8 first (index 0 = a8).
-#[rustfmt::skip]
-const MG_PAWN: [i32; 64] = [
-       0,    0,    0,    0,    0,    0,    0,    0,
-      98,  134,   61,   95,   68,  126,   34,  -11,
-      -6,    7,   26,   31,   65,   56,   25,  -20,
-     -14,   13,    6,   21,   23,   12,   17,  -23,
-     -27,   -2,   -5,   12,   17,    6,   10,  -25,
-     -26,   -4,   -4,  -10,    3,    3,   33,  -12,
-     -35,   -1,  -20,  -23,  -15,   24,   38,  -22,
-       0,    0,    0,    0,    0,    0,    0,    0,
-];
-
-#[rustfmt::skip]
-const EG_PAWN: [i32; 64] = [
-       0,    0,    0,    0,    0,    0,    0,    0,
-     178,  173,  158,  134,  147,  132,  165,  187,
-      94,  100,   85,   67,   56,   53,   82,   84,
-      32,   24,   13,    5,   -2,    4,   17,   17,
-      13,    9,   -3,   -7,   -7,   -8,    3,   -1,
-       4,    7,   -6,    1,    0,   -5,   -1,   -8,
-      13,    8,    8,   10,   13,    0,    2,   -7,
-       0,    0,    0,    0,    0,    0,    0,    0,
-];
-
-#[rustfmt::skip]
-const MG_KNIGHT: [i32; 64] = [
-    -167,  -89,  -34,  -49,   61,  -97,  -15, -107,
-     -73,  -41,   72,   36,   23,   62,    7,  -17,
-     -47,   60,   37,   65,   84,  129,   73,   44,
-      -9,   17,   19,   53,   37,   69,   18,   22,
-     -13,    4,   16,   13,   28,   19,   21,   -8,
-     -23,   -9,   12,   10,   19,   17,   25,  -16,
-     -29,  -53,  -12,   -3,   -1,   18,  -14,  -19,
-    -105,  -21,  -58,  -33,  -17,  -28,  -19,  -23,
-];
-
-#[rustfmt::skip]
-const EG_KNIGHT: [i32; 64] = [
-     -58,  -38,  -13,  -28,  -31,  -27,  -63,  -99,
-     -25,   -8,  -25,   -2,   -9,  -25,  -24,  -52,
-     -24,  -20,   10,    9,   -1,   -9,  -19,  -41,
-     -17,    3,   22,   22,   22,   11,    8,  -18,
-     -18,   -6,   16,   25,   16,   17,    4,  -18,
-     -23,   -3,   -1,   15,   10,   -3,  -20,  -22,
-     -42,  -20,  -10,   -5,   -2,  -20,  -23,  -44,
-     -29,  -51,  -23,  -15,  -22,  -18,  -50,  -64,
-];
-
-#[rustfmt::skip]
-const MG_BISHOP: [i32; 64] = [
-     -29,    4,  -82,  -37,  -25,  -42,    7,   -8,
-     -26,   16,  -18,  -13,   30,   59,   18,  -47,
-     -16,   37,   43,   40,   35,   50,   37,   -2,
-      -4,    5,   19,   50,   37,   37,    7,   -2,
-      -6,   13,   13,   26,   34,   12,   10,    4,
-       0,   15,   15,   15,   14,   27,   18,   10,
-       4,   15,   16,    0,    7,   21,   33,    1,
-     -33,   -3,  -14,  -21,  -13,  -12,  -39,  -21,
-];
-
-#[rustfmt::skip]
-const EG_BISHOP: [i32; 64] = [
-     -14,  -21,  -11,   -8,   -7,   -9,  -17,  -24,
-      -8,   -4,    7,  -12,   -3,  -13,   -4,  -14,
-       2,   -8,    0,   -1,   -2,    6,    0,    4,
-      -3,    9,   12,    9,   14,   10,    3,    2,
-      -6,    3,   13,   19,    7,   10,   -3,   -9,
-     -12,   -3,    8,   10,   13,    3,   -7,  -15,
-     -14,  -18,   -7,   -1,    4,   -9,  -15,  -27,
-     -23,   -9,  -23,   -5,   -9,  -16,   -5,  -17,
-];
-
-#[rustfmt::skip]
-const MG_ROOK: [i32; 64] = [
-      32,   42,   32,   51,   63,    9,   31,   43,
-      27,   32,   58,   62,   80,   67,   26,   44,
-      -5,   19,   26,   36,   17,   45,   61,   16,
-     -24,  -11,    7,   26,   24,   35,   -8,  -20,
-     -36,  -26,  -12,   -1,    9,   -7,    6,  -23,
-     -45,  -25,  -16,  -17,    3,    0,   -5,  -33,
-     -44,  -16,  -20,   -9,   -1,   11,   -6,  -71,
-     -19,  -13,    1,   17,   16,    7,  -37,  -26,
-];
-
-#[rustfmt::skip]
-const EG_ROOK: [i32; 64] = [
-      13,   10,   18,   15,   12,   12,    8,    5,
-      11,   13,   13,   11,   -3,    3,    8,    3,
-       7,    7,    7,    5,    4,   -3,   -5,   -3,
-       4,    3,   13,    1,    2,    1,   -1,    2,
-       3,    5,    8,    4,   -5,   -6,   -8,  -11,
-      -4,    0,   -5,   -1,   -7,  -12,   -8,  -16,
-      -6,   -6,    0,    2,   -9,   -9,  -11,   -3,
-      -9,    2,    3,   -1,   -5,  -13,    4,  -20,
-];
-
-#[rustfmt::skip]
-const MG_QUEEN: [i32; 64] = [
-     -28,    0,   29,   12,   59,   44,   43,   45,
-     -24,  -39,   -5,    1,  -16,   57,   28,   54,
-     -13,  -17,    7,    8,   29,   56,   47,   57,
-     -27,  -27,  -16,  -16,   -1,   17,   -2,    1,
-      -9,  -26,   -9,  -10,   -2,   -4,    3,   -3,
-     -14,    2,  -11,   -2,   -5,    2,   14,    5,
-     -35,   -8,   11,    2,    8,   15,   -3,    1,
-      -1,  -18,   -9,   10,  -15,  -25,  -31,  -50,
-];
-
-#[rustfmt::skip]
-const EG_QUEEN: [i32; 64] = [
-      -9,   22,   22,   27,   27,   19,   10,   20,
-     -17,   20,   32,   41,   58,   25,   30,    0,
-     -20,    6,    9,   49,   47,   35,   19,    9,
-       3,   22,   24,   45,   57,   40,   57,   36,
-     -18,   28,   19,   47,   31,   34,   39,   23,
-     -16,  -27,   15,    6,    9,   17,   10,    5,
-     -22,  -23,  -30,  -16,  -16,  -23,  -36,  -32,
-     -33,  -28,  -22,  -43,   -5,  -32,  -20,  -41,
-];
-
-#[rustfmt::skip]
-const MG_KING: [i32; 64] = [
-     -65,   23,   16,  -15,  -56,  -34,    2,   13,
-      29,   -1,  -20,   -7,   -8,   -4,  -38,  -29,
-      -9,   24,    2,  -16,  -20,    6,   22,  -22,
-     -17,  -20,  -12,  -27,  -30,  -25,  -14,  -36,
-     -49,   -1,  -27,  -39,  -46,  -44,  -33,  -51,
-     -14,  -14,  -22,  -46,  -44,  -30,  -15,  -27,
-       1,    7,   -8,  -64,  -43,  -16,    9,    8,
-     -15,   36,   12,  -54,    8,  -28,   24,   14,
-];
-
-#[rustfmt::skip]
-const EG_KING: [i32; 64] = [
-     -74,  -35,  -18,  -18,  -11,   15,    4,  -17,
-     -12,   17,   14,   17,   17,   38,   23,   11,
-      10,   17,   23,   15,   20,   45,   44,   13,
-      -8,   22,   24,   27,   26,   33,   26,    3,
-     -18,   -4,   21,   24,   27,   23,    9,  -11,
-     -19,   -3,   11,   21,   23,   16,    7,   -9,
-     -27,  -11,    4,   13,   14,    4,   -5,  -17,
-     -53,  -34,  -21,  -11,  -28,  -14,  -24,  -43,
-];
+pub const MAX_PHASE: i32 = 24;
+const ROLES: [Role; 6] = [Role::Pawn, Role::Knight, Role::Bishop, Role::Rook, Role::Queen, Role::King];
 
 const fn role_index(role: Role) -> usize {
     match role {
@@ -231,14 +79,71 @@ const fn role_index(role: Role) -> usize {
     }
 }
 
-const MG_TABLES: [&[i32; 64]; 6] = [&MG_PAWN, &MG_KNIGHT, &MG_BISHOP, &MG_ROOK, &MG_QUEEN, &MG_KING];
-const EG_TABLES: [&[i32; 64]; 6] = [&EG_PAWN, &EG_KNIGHT, &EG_BISHOP, &EG_ROOK, &EG_QUEEN, &EG_KING];
+/// Receives the terms of a position: `count` times the term `term` for `color`.
+pub trait Sink {
+    fn add(&mut self, color: Color, term: usize, count: i32);
+}
 
-/// Precomputed tables: material + positional value by [color][piece][square] (a1 = 0).
-struct Tables {
-    piece_square: [[[Phased; 64]; 6]; 2],
+/// Adds up the weights, White minus Black.
+#[derive(Default)]
+struct Weights {
+    mg: i32,
+    eg: i32,
+}
+
+impl Sink for Weights {
+    #[inline]
+    fn add(&mut self, color: Color, term: usize, count: i32) {
+        let (mg, eg) = PARAMS[term];
+        let count = color.fold_wb(count, -count);
+        self.mg += mg * count;
+        self.eg += eg * count;
+    }
+}
+
+/// How many times each term appears in a position (White's minus Black's), and its phase.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Trace {
+    /// Terms that do not cancel out, as (term, count).
+    pub terms: Vec<(u16, i16)>,
+    pub phase: i32,
+}
+
+impl Trace {
+    /// Evaluation from White's point of view with the given weights (what `evaluate_static`
+    /// computes with `PARAMS`).
+    pub fn evaluate(&self, params: &[(i32, i32)]) -> i32 {
+        let (mut mg, mut eg) = (0, 0);
+        for &(term, count) in &self.terms {
+            mg += params[term as usize].0 * i32::from(count);
+            eg += params[term as usize].1 * i32::from(count);
+        }
+        mix(mg, eg, self.phase)
+    }
+}
+
+struct Counts([i32; PARAM_COUNT]);
+
+impl Sink for Counts {
+    fn add(&mut self, color: Color, term: usize, count: i32) {
+        self.0[term] += color.fold_wb(count, -count);
+    }
+}
+
+/// The terms of a position, for tuning the weights.
+pub fn trace(pos: &Chess) -> Trace {
+    let mut counts = Counts([0; PARAM_COUNT]);
+    terms(pos.board(), pos.turn(), &mut counts);
+    let terms = counts.0.iter().enumerate().filter(|(_, n)| **n != 0).map(|(term, &n)| (term as u16, n as i16)).collect();
+    Trace { terms, phase: game_phase(pos.board()) }
+}
+
+/// Precomputed masks, by [color][square] (a1 = 0).
+struct Masks {
     /// Squares ahead of a pawn on its file and the adjacent ones: with no enemy pawns there, it is passed.
-    passed_mask: [[Bitboard; 64]; 2],
+    passed: [[Bitboard; 64]; 2],
+    /// Pawn shield squares of a king.
+    shield: [[Bitboard; 64]; 2],
     adjacent_files: [Bitboard; 8],
 }
 
@@ -246,9 +151,9 @@ fn color_index(color: Color) -> usize {
     color.fold_wb(0, 1)
 }
 
-static TABLES: LazyLock<Tables> = LazyLock::new(|| {
-    let mut piece_square = [[[Phased::default(); 64]; 6]; 2];
-    let mut passed_mask = [[Bitboard::EMPTY; 64]; 2];
+static MASKS: LazyLock<Masks> = LazyLock::new(|| {
+    let mut passed = [[Bitboard::EMPTY; 64]; 2];
+    let mut shield = [[Bitboard::EMPTY; 64]; 2];
     let mut adjacent_files = [Bitboard::EMPTY; 8];
 
     for f in 0..8u32 {
@@ -261,100 +166,135 @@ static TABLES: LazyLock<Tables> = LazyLock::new(|| {
     for color in Color::ALL {
         let c = color_index(color);
         for sq in Square::ALL {
-            let i = sq.to_usize();
-            // White flips only the rank: a1 (0) maps to table index 56
-            let index = if color.is_white() { i ^ 56 } else { i };
-            for (r, _) in ROLES.iter().enumerate() {
-                piece_square[c][r][i] = phased(MG_VALUE[r] + MG_TABLES[r][index], EG_VALUE[r] + EG_TABLES[r][index]);
-            }
-
             let (file, rank) = (sq.file().to_u32(), sq.rank().to_u32());
-            let mut mask = Bitboard::EMPTY;
+            // ranks ahead of `rank` from `color`'s side
+            let ahead = |other: Square| -> Option<u32> {
+                let r = other.rank().to_u32();
+                if color.is_white() { r.checked_sub(rank).filter(|&d| d > 0) } else { rank.checked_sub(r).filter(|&d| d > 0) }
+            };
             for other in Square::ALL {
-                let ahead = if color.is_white() { other.rank().to_u32() > rank } else { other.rank().to_u32() < rank };
-                if ahead && other.file().to_u32().abs_diff(file) <= 1 {
-                    mask.add(other);
+                let near_file = other.file().to_u32().abs_diff(file) <= 1;
+                if near_file && ahead(other).is_some() {
+                    passed[c][sq.to_usize()].add(other);
+                }
+                if near_file && ahead(other).is_some_and(|d| d <= 2) {
+                    shield[c][sq.to_usize()].add(other);
                 }
             }
-            passed_mask[c][i] = mask;
         }
     }
-    Tables { piece_square, passed_mask, adjacent_files }
+    Masks { passed, shield, adjacent_files }
 });
 
-/// Terms for one side (without subtracting the opponent's).
-fn side_terms(board: &Board, color: Color, t: &Tables) -> Phased {
+/// Square seen from `color`'s side (a black piece on e7 is on e2 for it).
+fn relative(color: Color, sq: Square) -> usize {
+    color.fold_wb(sq.to_usize(), sq.to_usize() ^ 56)
+}
+
+/// Every term of the position, for both colors.
+fn terms(board: &Board, turn: Color, sink: &mut impl Sink) {
+    for color in Color::ALL {
+        side_terms(board, color, sink);
+    }
+    sink.add(turn, TEMPO, 1);
+}
+
+/// Terms of one side.
+fn side_terms(board: &Board, color: Color, sink: &mut impl Sink) {
+    let masks = &*MASKS;
     let c = color_index(color);
     let ours = board.by_color(color);
-    let mut score = Phased::default();
+    let theirs = board.by_color(!color);
+    let occupied = board.occupied();
 
     for role in ROLES {
-        let table = &t.piece_square[c][role_index(role)];
         for sq in board.by_role(role) & ours {
-            score += table[sq.to_usize()];
+            sink.add(color, PSQT + 64 * role_index(role) + relative(color, sq), 1);
         }
     }
 
     // pawn structure
     let our_pawns = board.pawns() & ours;
-    let their_pawns = board.pawns() & !ours;
+    let their_pawns = board.pawns() & theirs;
     for f in 0..8u32 {
         let on_file = (our_pawns & Bitboard::from_file(File::new(f))).count() as i32;
         if on_file > 1 {
-            score += DOUBLED_PAWN * (on_file - 1);
+            sink.add(color, DOUBLED_PAWN, on_file - 1);
         }
-        if on_file > 0 && (our_pawns & t.adjacent_files[f as usize]).is_empty() {
-            score += ISOLATED_PAWN * on_file;
+        if on_file > 0 && (our_pawns & masks.adjacent_files[f as usize]).is_empty() {
+            sink.add(color, ISOLATED_PAWN, on_file);
         }
     }
     for sq in our_pawns {
-        if (their_pawns & t.passed_mask[c][sq.to_usize()]).is_empty() {
-            let relative_rank = if color.is_white() { sq.rank().to_u32() } else { 7 - sq.rank().to_u32() };
-            score += PASSED_PAWN[relative_rank as usize];
+        if (their_pawns & masks.passed[c][sq.to_usize()]).is_empty() {
+            sink.add(color, PASSED_PAWN + relative(color, sq) / 8, 1);
         }
     }
 
     if (board.bishops() & ours).count() >= 2 {
-        score += BISHOP_PAIR;
+        sink.add(color, BISHOP_PAIR, 1);
     }
     for sq in board.rooks() & ours {
         let file = Bitboard::from_file(sq.file());
         if (board.pawns() & file).is_empty() {
-            score += ROOK_OPEN_FILE;
+            sink.add(color, ROOK_OPEN_FILE, 1);
         } else if (our_pawns & file).is_empty() {
-            score += ROOK_SEMI_OPEN_FILE;
+            sink.add(color, ROOK_SEMI_OPEN_FILE, 1);
         }
     }
-    score
+
+    // mobility and attacks on the squares around the enemy king
+    let mut pawn_attacked = Bitboard::EMPTY;
+    for sq in their_pawns {
+        pawn_attacked |= attacks::pawn_attacks(!color, sq);
+    }
+    let area = !ours & !pawn_attacked;
+    let king_zone = board.king_of(!color).map_or(Bitboard::EMPTY, |k| attacks::king_attacks(k).with(k));
+    for (i, role) in [Role::Knight, Role::Bishop, Role::Rook, Role::Queen].into_iter().enumerate() {
+        for sq in board.by_role(role) & ours {
+            let reach = match role {
+                Role::Knight => attacks::knight_attacks(sq),
+                Role::Bishop => attacks::bishop_attacks(sq, occupied),
+                Role::Rook => attacks::rook_attacks(sq, occupied),
+                _ => attacks::queen_attacks(sq, occupied),
+            };
+            sink.add(color, MOBILITY + i, (reach & area).count() as i32);
+            sink.add(color, KING_ATTACK + i, (reach & king_zone).count() as i32);
+        }
+    }
+
+    // own king safety
+    if let Some(king) = board.king_of(color) {
+        sink.add(color, PAWN_SHIELD, (our_pawns & masks.shield[c][king.to_usize()]).count() as i32);
+        if (our_pawns & Bitboard::from_file(king.file())).is_empty() {
+            sink.add(color, KING_OPEN_FILE, 1);
+        }
+    }
 }
 
 /// Game phase: `MAX_PHASE` with all pieces, 0 in a king-and-pawn ending.
-fn game_phase(board: &Board) -> i32 {
+pub fn game_phase(board: &Board) -> i32 {
     let phase: i32 = ROLES.iter().map(|&role| board.by_role(role).count() as i32 * PHASE_WEIGHT[role_index(role)]).sum();
     phase.min(MAX_PHASE)
 }
 
-/// Evaluation from `color`'s point of view.
-pub fn material_position(board: &Board, color: Color) -> i32 {
-    let t = &*TABLES;
-    let white = side_terms(board, Color::White, t);
-    let black = side_terms(board, Color::Black, t);
-    let (mg, eg) = (white.mg - black.mg, white.eg - black.eg);
-    let phase = game_phase(board);
-    let score = (mg * phase + eg * (MAX_PHASE - phase)) / MAX_PHASE;
-    color.fold_wb(score, -score)
+/// Mixes the middlegame and endgame scores by the phase.
+fn mix(mg: i32, eg: i32, phase: i32) -> i32 {
+    (mg * phase + eg * (MAX_PHASE - phase)) / MAX_PHASE
 }
 
-/// Material + positional value of a piece on a square, mixing both phases equally.
-pub fn piece_square(role: Role, color: Color, square: Square) -> i32 {
-    let p = TABLES.piece_square[color_index(color)][role_index(role)][square.to_usize()];
-    (p.mg + p.eg) / 2
+/// Evaluation from White's point of view, with `turn` to move.
+fn white_score(board: &Board, turn: Color) -> i32 {
+    let mut weights = Weights::default();
+    terms(board, turn, &mut weights);
+    mix(weights.mg, weights.eg, game_phase(board))
 }
 
 /// Static evaluation from the side to move's point of view (does not detect the end of the game).
 #[inline]
 pub fn evaluate_static(pos: &Chess) -> i32 {
-    material_position(pos.board(), pos.turn())
+    let score = white_score(pos.board(), pos.turn());
+    pos.turn().fold_wb(score, -score)
 }
 
 /// Full evaluation from `color`'s point of view, detecting mate and draws.
@@ -365,7 +305,8 @@ pub fn evaluate_game(pos: &Chess, color: Color) -> i32 {
     if pos.is_stalemate() || pos.is_insufficient_material() {
         return 0;
     }
-    material_position(pos.board(), color)
+    let score = white_score(pos.board(), pos.turn());
+    color.fold_wb(score, -score)
 }
 
 #[cfg(test)]
@@ -374,63 +315,69 @@ mod tests {
     use shakmaty::CastlingMode;
     use shakmaty::fen::Fen;
 
-    fn board(fen: &str) -> Board {
-        Fen::from_ascii(fen.as_bytes()).unwrap().into_position::<Chess>(CastlingMode::Standard).unwrap().board().clone()
+    fn position(fen: &str) -> Chess {
+        Fen::from_ascii(fen.as_bytes()).unwrap().into_position(CastlingMode::Standard).unwrap()
+    }
+
+    /// Count of a term in the trace (White's minus Black's).
+    fn count(fen: &str, term: usize) -> i16 {
+        trace(&position(fen)).terms.iter().find(|(t, _)| *t as usize == term).map_or(0, |&(_, n)| n)
     }
 
     #[test]
-    fn starting_position_is_balanced() {
-        assert_eq!(material_position(&board("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"), Color::White), 0);
+    fn starting_position_only_has_the_tempo() {
+        let t = trace(&position("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"));
+        assert_eq!(t.terms, vec![(TEMPO as u16, 1)]);
+    }
+
+    #[test]
+    fn the_trace_gives_the_same_evaluation() {
+        // varied positions: the bundled puzzles
+        for line in crate::puzzle::BUNDLED.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')) {
+            let pos = position(line.split(';').next().unwrap());
+            let white = trace(&pos).evaluate(&PARAMS);
+            assert_eq!(evaluate_static(&pos), pos.turn().fold_wb(white, -white), "{line}");
+        }
     }
 
     #[test]
     fn phase_goes_from_middlegame_to_endgame() {
-        assert_eq!(game_phase(&board("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")), MAX_PHASE);
-        assert_eq!(game_phase(&board("4k3/pppp4/8/8/8/8/4PPPP/4K3 w - - 0 1")), 0);
+        assert_eq!(game_phase(position("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1").board()), MAX_PHASE);
+        assert_eq!(game_phase(position("4k3/pppp4/8/8/8/8/4PPPP/4K3 w - - 0 1").board()), 0);
     }
 
     #[test]
-    fn passed_pawn_is_rewarded() {
-        // the white pawn on d5 is the same in both; only whether the black one (a6 or c6) stops it changes
-        let passed = side_terms(&board("4k3/8/p7/3P4/8/8/8/4K3 w - - 0 1"), Color::White, &TABLES);
-        let blocked = side_terms(&board("4k3/8/2p5/3P4/8/8/8/4K3 w - - 0 1"), Color::White, &TABLES);
-        // d5 is the fifth rank: index 4 counted from White
-        assert_eq!(passed.mg - blocked.mg, PASSED_PAWN[4].mg);
-        assert_eq!(passed.eg - blocked.eg, PASSED_PAWN[4].eg);
-
-        let black = side_terms(&board("4k3/8/8/8/3p4/8/8/4K3 w - - 0 1"), Color::Black, &TABLES);
-        let king = TABLES.piece_square[1][role_index(Role::King)][Square::E8.to_usize()];
-        let pawn = TABLES.piece_square[1][role_index(Role::Pawn)][Square::D4.to_usize()];
-        // black pawn on d4: passed on its fifth rank (and isolated)
-        assert_eq!(black.eg, king.eg + pawn.eg + PASSED_PAWN[4].eg + ISOLATED_PAWN.eg);
+    fn passed_pawns() {
+        // the white pawn on d5 is passed unless the black one is on c6
+        assert_eq!(count("4k3/8/p7/3P4/8/8/8/4K3 w - - 0 1", PASSED_PAWN + 4), 1);
+        assert_eq!(count("4k3/8/2p5/3P4/8/8/8/4K3 w - - 0 1", PASSED_PAWN + 4), 0);
+        // a black pawn on d4 is on its fifth rank
+        assert_eq!(count("4k3/8/8/8/3p4/8/8/4K3 w - - 0 1", PASSED_PAWN + 4), -1);
     }
 
     #[test]
-    fn doubled_and_isolated_pawns_are_penalized() {
-        let healthy = board("4k3/8/8/8/8/8/3PP3/4K3 w - - 0 1");
-        let doubled = board("4k3/8/8/8/8/3P4/3P4/4K3 w - - 0 1");
-        assert!(side_terms(&doubled, Color::White, &TABLES).eg < side_terms(&healthy, Color::White, &TABLES).eg);
+    fn pawn_structure() {
+        assert_eq!(count("4k3/8/8/8/8/3P4/3P4/4K3 w - - 0 1", DOUBLED_PAWN), 1);
+        assert_eq!(count("4k3/8/8/8/8/3P4/3P4/4K3 w - - 0 1", ISOLATED_PAWN), 2);
+        assert_eq!(count("4k3/8/8/8/8/8/3PP3/4K3 w - - 0 1", ISOLATED_PAWN), 0);
     }
 
     #[test]
-    fn bishop_pair_bonus() {
-        let score = side_terms(&board("4k3/8/8/8/8/8/8/2B1KB2 w - - 0 1"), Color::White, &TABLES);
-        let t = &TABLES.piece_square[0];
-        let (bishop, king) = (role_index(Role::Bishop), role_index(Role::King));
-        let tables = t[bishop][Square::C1.to_usize()].mg + t[bishop][Square::F1.to_usize()].mg + t[king][Square::E1.to_usize()].mg;
-        assert_eq!(score.mg, tables + BISHOP_PAIR.mg);
+    fn bishop_pair_and_rooks() {
+        assert_eq!(count("4k3/8/8/8/8/8/8/2B1KB2 w - - 0 1", BISHOP_PAIR), 1);
+        // rook on d1: open file; with only a white pawn on d2 it would be closed for it
+        assert_eq!(count("4k3/8/8/8/8/8/4P3/3RK3 w - - 0 1", ROOK_OPEN_FILE), 1);
+        assert_eq!(count("4k3/3p4/8/8/8/8/8/3RK3 w - - 0 1", ROOK_SEMI_OPEN_FILE), 1);
     }
 
     #[test]
-    fn rook_on_open_file() {
-        // rook on d1: open file; on e1 (with an own pawn on e2) it would be neither open nor half-open
-        let open = side_terms(&board("4k3/8/8/8/8/8/4P3/3RK3 w - - 0 1"), Color::White, &TABLES);
-        let t = &TABLES.piece_square[0];
-        let base = t[role_index(Role::Rook)][Square::D1.to_usize()].mg
-            + t[role_index(Role::King)][Square::E1.to_usize()].mg
-            + t[role_index(Role::Pawn)][Square::E2.to_usize()].mg
-            + ISOLATED_PAWN.mg
-            + PASSED_PAWN[1].mg;
-        assert_eq!(open.mg, base + ROOK_OPEN_FILE.mg);
+    fn mobility_and_king_safety() {
+        // knight on d4: 8 squares, but c6 and e6 are attacked by the pawn on d7
+        assert_eq!(count("4k3/3p4/8/8/3N4/8/8/4K3 w - - 0 1", MOBILITY), 6);
+        // rook on h1 giving check to the king on h8: h7 and h8 are in the king zone (g7, g8 are not in reach)
+        assert_eq!(count("7k/8/8/8/8/8/8/4K2R b - - 0 1", KING_ATTACK + 2), 2);
+        // castled king with three pawns in front, against a lone king
+        assert_eq!(count("4k3/8/8/8/8/8/5PPP/6K1 w - - 0 1", PAWN_SHIELD), 3);
+        assert_eq!(count("4k3/8/8/8/8/8/5PPP/6K1 w - - 0 1", KING_OPEN_FILE), -1);
     }
 }

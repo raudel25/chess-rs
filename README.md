@@ -17,13 +17,16 @@ The interface is available in English and Spanish.
 
 ### Evaluation
 
-All the built-in engines share the same static evaluation (`src/eval.rs`):
+All the built-in engines share the same static evaluation (`src/eval.rs`), with a middlegame and an endgame weight for every term, blended according to the material left:
 
-- [PeSTO](https://www.chessprogramming.org/PeSTO%27s_Evaluation_Function) middlegame and endgame tables, blended according to the material left.
+- Material and a table of squares for each piece.
 - Pawn structure: passed pawns (by rank), doubled and isolated pawns.
 - Bishop pair and rooks on open or half-open files.
+- Mobility of knights, bishops, rooks and queens.
+- King safety: attacks on the squares around the king, pawn shield and open files.
+- Tempo (the side to move).
 
-Against the previous classic evaluation (material + one table per piece) it wins 83 % of the games with the same engine: `cargo run --release --example eval_ab -- 32 0.5`.
+The weights (`src/eval_params.rs`) were fitted with [Texel's tuning method](https://www.chessprogramming.org/Texel%27s_Tuning_Method) on 1.6 million positions from games of the engine against itself, starting from the [PeSTO](https://www.chessprogramming.org/PeSTO%27s_Evaluation_Function) tables. The tuned evaluation scores 62 % against the PeSTO one with the same search (`cargo run --release --example eval_ab -- 100 0.2`), which in turn scored 83 % against a classic evaluation of material and one table per piece (`eval_ab -- 32 0.5 classic`).
 
 ## Usage
 
@@ -86,6 +89,15 @@ cargo run --release --example verify_puzzles
 
 Remove the puzzles that `verify_puzzles` reports (another move also wins, so they are ambiguous).
 
+### Tuning the evaluation
+
+```sh
+cargo run --release --example texel_data -- 20000 10     # self-play positions (about 30 minutes on 10 cores)
+cargo run --release --example texel_tune -- target/texel/positions.txt 1000 1e-8
+```
+
+`texel_tune` rewrites `src/eval_params.rs`. Check the new weights with `eval_ab` before keeping them.
+
 ### Icon
 
 The icon is `assets/icon.svg`. After changing it, regenerate the PNGs with `cargo run --release --example make_icon`.
@@ -108,7 +120,7 @@ For example, to check how the levels are graded:
 cargo run --release --bin match -- --white minimax --black minimax --white-level 3 --black-level 4 --games 16 --time 0.3 --threads 8 --random-plies 4
 ```
 
-And to estimate the Elo of MiniMax at full strength (about 2600 at 0.5 s per move, on Stockfish's rating scale):
+And to estimate the Elo of MiniMax at full strength (about 2700 at 0.5 s per move, on Stockfish's rating scale):
 
 ```sh
 cargo run --release --bin match -- --white minimax --black stockfish --stockfish-elo 2800 --games 40 --time 0.5 --threads 10 --random-plies 4
@@ -127,7 +139,8 @@ Tactical positions (mate in 1 for each color, mate in 2 with a queen sacrifice, 
 | Path | Contents |
 |---|---|
 | `src/engine.rs` | `Engine` trait, game context, scores and clock time allocation |
-| `src/eval.rs` | Static evaluation (PeSTO + pawn structure) |
+| `src/eval.rs`, `src/eval_params.rs` | Static evaluation and its tuned weights |
+| `src/tt.rs` | Transposition table |
 | `src/alphabeta.rs` | MiniMax and its levels |
 | `src/mcts.rs` | Monte Carlo Tree Search and its levels |
 | `src/players.rs`, `src/stockfish.rs` | Random, greedy and Stockfish over UCI |
@@ -140,6 +153,7 @@ Tactical positions (mate in 1 for each color, mate in 2 with a queen sacrifice, 
 | `src/bin/match.rs` | Games without the interface |
 | `examples/eval_ab.rs`, `examples/search_ab.rs` | A/B of the current evaluation and search against earlier versions |
 | `examples/budget_depth.rs` | Depth reached by each level (to calibrate the levels) |
+| `examples/texel_data.rs`, `examples/texel_tune.rs` | Evaluation tuning (Texel's method) |
 | `examples/make_puzzles.rs`, `examples/verify_puzzles.rs` | Puzzle generation and verification |
 
 ## Development

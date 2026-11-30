@@ -1,7 +1,13 @@
 //! Current MiniMax against a frozen copy of an earlier search (`search_ab/old_alphabeta.rs`, refreshed
 //! when a search change is accepted; it now holds the search with LMR, history and PVS).
-//! cargo run --release --example search_ab -- <games> <seconds> [level]
+//! cargo run --release --example search_ab -- <games> <seconds> [level] [pesto]
+//!
+//! With `pesto`, the old search also uses the evaluation before the Texel tuning (to compare
+//! with the whole earlier engine, as when recalibrating the levels).
 
+#[path = "eval_ab/pesto.rs"]
+#[allow(dead_code)]
+mod pesto;
 #[path = "search_ab/old_alphabeta.rs"]
 #[allow(dead_code)]
 mod old_alphabeta;
@@ -23,6 +29,7 @@ fn main() {
     let games: usize = args.get(1).map_or(32, |a| a.parse().unwrap());
     let secs: f64 = args.get(2).map_or(0.5, |a| a.parse().unwrap());
     let level: u8 = args.get(3).map_or(MAX_LEVEL, |a| a.parse().unwrap());
+    let old_pesto = args.get(4).is_some_and(|a| a == "pesto");
     let score = Arc::new(Mutex::new((0, 0, 0)));
     let next = Arc::new(AtomicUsize::new(0));
     let workers: Vec<_> = (0..8)
@@ -35,7 +42,11 @@ fn main() {
                 }
                 let new_is_white = i % 2 == 0;
                 let mut new: Box<dyn Engine> = Box::new(MiniMaxEngine::new());
-                let mut old: Box<dyn Engine> = Box::new(old_alphabeta::MiniMaxEngine::new());
+                let mut old: Box<dyn Engine> = if old_pesto {
+                    Box::new(old_alphabeta::MiniMaxEngine::with_eval(pesto::evaluate_static))
+                } else {
+                    Box::new(old_alphabeta::MiniMaxEngine::new())
+                };
                 new.set_level(level);
                 old.set_level(level);
                 // each pair of games (one with each color) starts with the same 4 random moves

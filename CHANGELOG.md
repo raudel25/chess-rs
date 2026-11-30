@@ -5,17 +5,19 @@ Notable changes to the project. The format is based on [Keep a Changelog](https:
 ## [Unreleased]
 
 ### Added
-- **Stronger MiniMax (~2450 → ~2600 Elo at 0.5 s per move, measured against Stockfish limited by rating):**
+- **MiniMax went from ~2450 to ~2700 Elo** at 0.5 s per move, measured against Stockfish limited by rating (47.5 % against 2800 and 10 % against 3000 in 40 games each), with the three changes below.
+- **Stronger MiniMax search (~2450 → ~2600 Elo at 0.5 s per move, measured against Stockfish limited by rating):**
   - Aspiration windows and principal variation search at the root.
   - Pruning from the static evaluation: reverse futility, futility and late move pruning, a null move reduced more the further the position is above beta, and late move reductions adjusted by node type and by whether the position is improving.
   - Static exchange evaluation: captures that lose material are skipped in the quiescence search and ordered last.
   - In the same time it reaches depth 15 instead of 12 in the reference position, and it scores 82 % (73-10, 17 draws) against the previous search. The `search_ab` example reproduces the comparison.
 - **Better move ordering for MiniMax:** countermove heuristic (the quiet reply that refuted the previous move) and continuation history (how good a quiet move is after the previous move and after our own one before it). The history tables are updated with "gravity" and the quiet moves searched before a cutoff are penalized. It scores 63 % (44-18, 38 draws) against the previous search.
+- **Tuned evaluation (Texel's method):** the weights were fitted on 1.6 million quiet positions from 20 000 games of the engine against itself, starting from the PeSTO tables, with regularization and early stopping against overfitting. New terms: mobility of the pieces, attacks around the enemy king, pawn shield, king on an open file and tempo. It scores 62 % (50-27, 23 draws) against the PeSTO evaluation with the same search. The weights live in the generated `src/eval_params.rs`; the `texel_data` and `texel_tune` examples regenerate them, and `eval_ab` compares against the frozen PeSTO evaluation.
 - `match --stockfish-elo N` plays Stockfish limited to a rating (1320–3190) and the result shows the Elo difference, to measure the absolute strength of our engines.
 
 ### Changed
 - The transposition table is a fixed array of 32 MiB (two-entry buckets, the deeper search and the newest) instead of a hash map that was cleared when it reached 4 million entries. New `tt` module.
-- The node budgets of MiniMax levels 1–9 were recalibrated so each level plays like before (about 50 % against the same level of the previous search in 96 games).
+- The node budgets of MiniMax levels 1–9 were recalibrated (after the search changes and again after the tuned evaluation) so each level plays like before: about 50 % against the same level of the previous engine in 96 games.
 - The release commit on `develop` is marked `[skip ci]`: the release workflow on `main` already runs the tests, so they no longer run twice per release.
 
 ### Fixed
