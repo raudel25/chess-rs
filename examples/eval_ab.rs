@@ -1,5 +1,5 @@
-//! MiniMax con la evaluacion actual contra MiniMax con la evaluacion clasica (material + tablas simples).
-//! cargo run --release --example eval_ab -- <partidas> <segundos>
+//! MiniMax with the current evaluation against MiniMax with the classic one (material + simple tables).
+//! cargo run --release --example eval_ab -- <games> <seconds>
 
 #[path = "eval_ab/classic.rs"]
 #[allow(dead_code)]
@@ -34,7 +34,7 @@ fn main() {
                 let new_is_white = i % 2 == 0;
                 let mut new: Box<dyn Engine> = Box::new(MiniMaxEngine::new());
                 let mut old: Box<dyn Engine> = Box::new(MiniMaxEngine::with_eval(classic::evaluate_static));
-                // cada pareja de partidas (una con cada color) empieza con las mismas 4 jugadas al azar
+                // each pair of games (one with each color) starts with the same 4 random moves
                 let mut game = Game::default();
                 let mut rng = StdRng::seed_from_u64((i / 2) as u64 + 1000);
                 for _ in 0..4 {

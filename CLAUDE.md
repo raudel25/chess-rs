@@ -36,7 +36,7 @@ Biblioteca (`src/lib.rs`) más dos binarios: la interfaz (`src/main.rs` + `src/u
 
 ## Convenciones
 
-- Comentarios y mensajes en español. En el código, los comentarios van sin tildes; los textos visibles en la interfaz, con tildes.
+- Comentarios, documentación del código (`///`, `//!`) y mensajes internos (`expect`, `panic!`) en **inglés**. Los textos visibles para el usuario no van en el código de la lógica: la interfaz los traduce (ver i18n).
 - **Perspectiva de las puntuaciones:**
   - Búsqueda y `evaluate_static`: desde el jugador que mueve.
   - Nodos del MCTS: desde el jugador que movió hacia el nodo, y el signo se invierte en cada nivel al retropropagar.

@@ -1,7 +1,7 @@
-//! Evaluacion estatica: tablas PeSTO por fase de la partida (medio juego y final),
-//! estructura de peones, pareja de alfiles y torres en columnas abiertas.
+//! Static evaluation: PeSTO tables per game phase (middlegame and endgame), pawn structure,
+//! bishop pair and rooks on open files.
 //!
-//! Tablas y valores de PeSTO (Ronald Friederich, a partir de Rofchade), tomados de
+//! PeSTO tables and values (Ronald Friederich, based on Rofchade), taken from
 //! https://www.chessprogramming.org/PeSTO%27s_Evaluation_Function
 
 use std::sync::LazyLock;
@@ -11,10 +11,10 @@ use shakmaty::{Bitboard, Board, Chess, Color, File, Position, Role, Square};
 pub const MATE_SCORE: i32 = 100_000;
 pub const INF: i32 = 1_000_000;
 
-/// Un mate a `ply` jugadas o menos de distancia se reconoce por estar cerca de `MATE_SCORE`.
+/// A mate `ply` moves away or closer is recognised by being close to `MATE_SCORE`.
 pub const MATE_THRESHOLD: i32 = MATE_SCORE - 1_000;
 
-/// Valor aproximado de cada pieza, para ordenar jugadas y podar en la busqueda.
+/// Rough value of each piece, used to order moves and prune in the search.
 pub const fn piece_value(role: Role) -> i32 {
     match role {
         Role::Pawn => 100,
@@ -26,7 +26,7 @@ pub const fn piece_value(role: Role) -> i32 {
     }
 }
 
-/// Puntuacion separada de medio juego y final.
+/// Score split into middlegame and endgame parts.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Phased {
     mg: i32,
@@ -54,13 +54,13 @@ impl std::ops::Mul<i32> for Phased {
 const ROLES: [Role; 6] = [Role::Pawn, Role::Knight, Role::Bishop, Role::Rook, Role::Queen, Role::King];
 const MG_VALUE: [i32; 6] = [82, 337, 365, 477, 1025, 0];
 const EG_VALUE: [i32; 6] = [94, 281, 297, 512, 936, 0];
-/// Peso de cada pieza en la fase de la partida: 24 con todas las piezas, 0 sin piezas.
+/// Weight of each piece in the game phase: 24 with all pieces on the board, 0 with none.
 const PHASE_WEIGHT: [i32; 6] = [0, 1, 1, 2, 4, 0];
 const MAX_PHASE: i32 = 24;
 
 const DOUBLED_PAWN: Phased = phased(-10, -20);
 const ISOLATED_PAWN: Phased = phased(-12, -15);
-/// Bonus del peon pasado segun su fila contada desde su propio lado.
+/// Passed pawn bonus by rank, counted from its own side.
 const PASSED_PAWN: [Phased; 8] = [
     phased(0, 0),
     phased(0, 10),
@@ -75,7 +75,7 @@ const BISHOP_PAIR: Phased = phased(30, 50);
 const ROOK_OPEN_FILE: Phased = phased(25, 10);
 const ROOK_SEMI_OPEN_FILE: Phased = phased(12, 6);
 
-// Tablas desde la perspectiva de las blancas con la fila 8 primero (indice 0 = a8).
+// Tables from White's point of view with rank 8 first (index 0 = a8).
 #[rustfmt::skip]
 const MG_PAWN: [i32; 64] = [
        0,    0,    0,    0,    0,    0,    0,    0,
@@ -234,10 +234,10 @@ const fn role_index(role: Role) -> usize {
 const MG_TABLES: [&[i32; 64]; 6] = [&MG_PAWN, &MG_KNIGHT, &MG_BISHOP, &MG_ROOK, &MG_QUEEN, &MG_KING];
 const EG_TABLES: [&[i32; 64]; 6] = [&EG_PAWN, &EG_KNIGHT, &EG_BISHOP, &EG_ROOK, &EG_QUEEN, &EG_KING];
 
-/// Tablas precalculadas: valor material + posicional por [color][pieza][casilla] (a1 = 0).
+/// Precomputed tables: material + positional value by [color][piece][square] (a1 = 0).
 struct Tables {
     piece_square: [[[Phased; 64]; 6]; 2],
-    /// Casillas por delante de un peon en su columna y las adyacentes: si no hay peones rivales, es pasado.
+    /// Squares ahead of a pawn on its file and the adjacent ones: with no enemy pawns there, it is passed.
     passed_mask: [[Bitboard; 64]; 2],
     adjacent_files: [Bitboard; 8],
 }
@@ -262,7 +262,7 @@ static TABLES: LazyLock<Tables> = LazyLock::new(|| {
         let c = color_index(color);
         for sq in Square::ALL {
             let i = sq.to_usize();
-            // las blancas invierten solo la fila: a1 (0) corresponde al indice 56 de la tabla
+            // White flips only the rank: a1 (0) maps to table index 56
             let index = if color.is_white() { i ^ 56 } else { i };
             for (r, _) in ROLES.iter().enumerate() {
                 piece_square[c][r][i] = phased(MG_VALUE[r] + MG_TABLES[r][index], EG_VALUE[r] + EG_TABLES[r][index]);
@@ -282,7 +282,7 @@ static TABLES: LazyLock<Tables> = LazyLock::new(|| {
     Tables { piece_square, passed_mask, adjacent_files }
 });
 
-/// Terminos de un bando (sin restar los del rival).
+/// Terms for one side (without subtracting the opponent's).
 fn side_terms(board: &Board, color: Color, t: &Tables) -> Phased {
     let c = color_index(color);
     let ours = board.by_color(color);
@@ -295,7 +295,7 @@ fn side_terms(board: &Board, color: Color, t: &Tables) -> Phased {
         }
     }
 
-    // estructura de peones
+    // pawn structure
     let our_pawns = board.pawns() & ours;
     let their_pawns = board.pawns() & !ours;
     for f in 0..8u32 {
@@ -328,13 +328,13 @@ fn side_terms(board: &Board, color: Color, t: &Tables) -> Phased {
     score
 }
 
-/// Fase de la partida: `MAX_PHASE` con todas las piezas, 0 en un final de reyes y peones.
+/// Game phase: `MAX_PHASE` with all pieces, 0 in a king-and-pawn ending.
 fn game_phase(board: &Board) -> i32 {
     let phase: i32 = ROLES.iter().map(|&role| board.by_role(role).count() as i32 * PHASE_WEIGHT[role_index(role)]).sum();
     phase.min(MAX_PHASE)
 }
 
-/// Evaluacion desde la perspectiva de `color`.
+/// Evaluation from `color`'s point of view.
 pub fn material_position(board: &Board, color: Color) -> i32 {
     let t = &*TABLES;
     let white = side_terms(board, Color::White, t);
@@ -345,19 +345,19 @@ pub fn material_position(board: &Board, color: Color) -> i32 {
     color.fold_wb(score, -score)
 }
 
-/// Valor material + posicional de una pieza en una casilla, mezclando las fases a partes iguales.
+/// Material + positional value of a piece on a square, mixing both phases equally.
 pub fn piece_square(role: Role, color: Color, square: Square) -> i32 {
     let p = TABLES.piece_square[color_index(color)][role_index(role)][square.to_usize()];
     (p.mg + p.eg) / 2
 }
 
-/// Evaluacion estatica desde la perspectiva del jugador que mueve (sin detectar fin de partida).
+/// Static evaluation from the side to move's point of view (does not detect the end of the game).
 #[inline]
 pub fn evaluate_static(pos: &Chess) -> i32 {
     material_position(pos.board(), pos.turn())
 }
 
-/// Evaluacion completa desde la perspectiva de `color`, detectando mate y tablas.
+/// Full evaluation from `color`'s point of view, detecting mate and draws.
 pub fn evaluate_game(pos: &Chess, color: Color) -> i32 {
     if pos.is_checkmate() {
         return if pos.turn() == color { -MATE_SCORE } else { MATE_SCORE };
@@ -391,17 +391,17 @@ mod tests {
 
     #[test]
     fn passed_pawn_is_rewarded() {
-        // el peon blanco de d5 es igual en ambas; solo cambia si el negro (a6 o c6) lo frena
+        // the white pawn on d5 is the same in both; only whether the black one (a6 or c6) stops it changes
         let passed = side_terms(&board("4k3/8/p7/3P4/8/8/8/4K3 w - - 0 1"), Color::White, &TABLES);
         let blocked = side_terms(&board("4k3/8/2p5/3P4/8/8/8/4K3 w - - 0 1"), Color::White, &TABLES);
-        // d5 es la quinta fila: indice 4 contado desde las blancas
+        // d5 is the fifth rank: index 4 counted from White
         assert_eq!(passed.mg - blocked.mg, PASSED_PAWN[4].mg);
         assert_eq!(passed.eg - blocked.eg, PASSED_PAWN[4].eg);
 
         let black = side_terms(&board("4k3/8/8/8/3p4/8/8/4K3 w - - 0 1"), Color::Black, &TABLES);
         let king = TABLES.piece_square[1][role_index(Role::King)][Square::E8.to_usize()];
         let pawn = TABLES.piece_square[1][role_index(Role::Pawn)][Square::D4.to_usize()];
-        // peon negro en d4: pasado en su quinta fila (y aislado)
+        // black pawn on d4: passed on its fifth rank (and isolated)
         assert_eq!(black.eg, king.eg + pawn.eg + PASSED_PAWN[4].eg + ISOLATED_PAWN.eg);
     }
 
@@ -423,7 +423,7 @@ mod tests {
 
     #[test]
     fn rook_on_open_file() {
-        // torre en d1: columna abierta; en e1 (con peon propio en e2): ni abierta ni semiabierta
+        // rook on d1: open file; on e1 (with an own pawn on e2) it would be neither open nor half-open
         let open = side_terms(&board("4k3/8/8/8/8/8/4P3/3RK3 w - - 0 1"), Color::White, &TABLES);
         let t = &TABLES.piece_square[0];
         let base = t[role_index(Role::Rook)][Square::D1.to_usize()].mg

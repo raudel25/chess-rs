@@ -1,4 +1,4 @@
-//! Aplicacion principal: panel de control, tablero y motores en segundo plano.
+//! Main application: control panel, board and background engines.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -19,11 +19,11 @@ use shakmaty::{Color, Move, Piece, Position, Role};
 
 use super::board::{self, BoardOptions, BoardState, BoardTheme};
 
-/// Pausa minima antes de que mueva un motor cuando juega contra un humano.
+/// Minimum pause before an engine moves when playing against a human.
 const MIN_ENGINE_DELAY: Duration = Duration::from_millis(350);
-/// Tiempo que piensa el motor de las pistas.
+/// Thinking time of the hint engine.
 const HINT_TIME: Duration = Duration::from_millis(1500);
-/// Controles de tiempo habituales: (minutos, incremento en segundos).
+/// Common time controls: (minutes, increment in seconds).
 const CLOCK_PRESETS: [(f32, f32); 6] = [(1.0, 0.0), (3.0, 2.0), (5.0, 0.0), (5.0, 3.0), (10.0, 5.0), (15.0, 10.0)];
 
 const ACCENT: Color32 = Color32::from_rgb(255, 196, 64);
@@ -36,9 +36,9 @@ const ENGINE_ARROW: Color32 = Color32::from_rgba_premultiplied(40, 100, 170, 170
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 enum TimeMode {
-    /// Cada motor piensa un tiempo fijo por jugada; el humano no tiene limite.
+    /// Each engine thinks a fixed time per move; the human has no limit.
     PerMove,
-    /// Reloj de partida con incremento para los dos jugadores.
+    /// Game clock with increment for both players.
     Clock,
 }
 
@@ -53,9 +53,9 @@ struct Settings {
     time_per_move: f32,
     clock_minutes: f32,
     clock_increment: f32,
-    /// Maximo que piensa un motor por jugada cuando se juega con reloj (segundos).
+    /// Maximum an engine thinks per move when playing with a clock (seconds).
     clock_max_move: f32,
-    /// Pausa entre jugadas cuando solo juegan motores, para poder seguir la partida (segundos).
+    /// Pause between moves when only engines play, so the game can be followed (seconds).
     engine_delay: f32,
     flipped: bool,
     theme: BoardTheme,
@@ -111,7 +111,7 @@ impl Settings {
         }
     }
 
-    /// Nombre del jugador para mostrar y para el PGN.
+    /// Player name for display and for the PGN.
     fn player_name(&self, color: Color) -> String {
         let kind = self.player(color);
         if kind.has_levels() { format!("{kind} (nivel {})", self.level(color)) } else { kind.to_string() }
@@ -128,16 +128,16 @@ impl Settings {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
-    /// Partida nueva o cargada: se puede configurar todo y no mueve nadie hasta pulsar Empezar.
+    /// New or loaded game: everything can be configured and nobody moves until Start is pressed.
     Setup,
     Playing,
 }
 
-/// Fin de la partida, por las reglas o por tiempo.
+/// End of the game, by the rules or on time.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Ending {
     Rules(GameStatus),
-    /// `draw` si el rival no tiene material para dar mate.
+    /// `draw` if the opponent lacks the material to mate.
     Time { loser: Color, draw: bool },
 }
 
@@ -169,7 +169,7 @@ impl Ending {
 
 struct Clock {
     remaining: [Duration; 2],
-    /// Tiempo de cada jugador al empezar cada media jugada, para restaurarlo al deshacer.
+    /// Each player's time at the start of every half-move, restored on undo.
     history: Vec<[Duration; 2]>,
     last_tick: Option<Instant>,
 }
@@ -212,24 +212,24 @@ pub struct ChessApp {
     game: Game,
     phase: Phase,
     engines: [Option<SharedEngine>; 2],
-    /// Nivel con el que esta configurado cada motor (se sincroniza antes de cada jugada).
+    /// Level each engine is configured with (synced before every move).
     engine_levels: [u8; 2],
     job: Option<EngineJob>,
-    /// Ultima informacion de cada motor (blancas, negras).
+    /// Latest information from each engine (white, black).
     info: [Option<SearchInfo>; 2],
-    /// Evaluacion mas reciente desde la perspectiva de las blancas.
+    /// Most recent evaluation from White's point of view.
     eval: Option<Score>,
     board: BoardState,
-    /// `Some(ply)` cuando se revisa una posicion anterior.
+    /// `Some(ply)` while reviewing an earlier position.
     view_ply: Option<usize>,
     paused: bool,
     last_move_at: Instant,
     clock: Clock,
-    /// Jugador que perdio por tiempo.
+    /// Player who lost on time.
     flag: Option<Color>,
     hint: Option<Hint>,
     hint_job: Option<EngineJob>,
-    /// Motor a fuerza completa para las pistas, independiente de los jugadores.
+    /// Full-strength engine for hints, independent of the players.
     hint_engine: SharedEngine,
     io: IoDialog,
     error: Option<String>,
@@ -290,7 +290,7 @@ fn section_title(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text.to_uppercase()).size(11.5).color(MUTED).strong());
 }
 
-/// Lanza un motor en otro hilo y devuelve el canal por el que informa.
+/// Runs an engine on another thread and returns the channel it reports through.
 fn spawn_engine(engine: SharedEngine, game: Game, limit: Duration, ctx: &egui::Context) -> (Receiver<EngineMsg>, Arc<AtomicBool>) {
     let (tx, rx) = channel();
     let stop = Arc::new(AtomicBool::new(false));
@@ -309,7 +309,7 @@ fn spawn_engine(engine: SharedEngine, game: Game, limit: Duration, ctx: &egui::C
     (rx, stop)
 }
 
-/// Lee los mensajes pendientes de un motor: la ultima informacion y, si termino, su jugada.
+/// Reads an engine's pending messages: the latest information and, if it finished, its move.
 fn drain(job: &EngineJob) -> (Option<SearchInfo>, Option<Option<Move>>) {
     let mut info = None;
     loop {
@@ -322,7 +322,7 @@ fn drain(job: &EngineJob) -> (Option<SearchInfo>, Option<Option<Move>>) {
     }
 }
 
-/// Carpeta donde se guardan las partidas.
+/// Folder where games are saved.
 fn games_dir() -> std::path::PathBuf {
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(std::path::PathBuf::from).unwrap_or_default();
     let documents = home.join("Documents");
@@ -394,7 +394,7 @@ impl ChessApp {
         self.load_game(Game::default());
     }
 
-    /// Prepara una partida (nueva o cargada) en fase de preparacion.
+    /// Sets up a game (new or loaded) in the setup phase.
     fn load_game(&mut self, game: Game) {
         self.cancel_job();
         self.cancel_hint();
@@ -414,7 +414,7 @@ impl ChessApp {
     }
 
     fn start_game(&mut self) {
-        // el reloj se configura en la preparacion: al empezar se parte del tiempo elegido
+        // the clock is configured during setup: the game starts from the chosen time
         if self.game.ply() == 0 || self.settings.time_mode == TimeMode::Clock {
             self.clock = Clock::new(self.settings.clock_base(), self.game.ply());
         }
@@ -440,18 +440,18 @@ impl ChessApp {
         self.settings.player(self.game.current().turn()) == PlayerKind::Human
     }
 
-    /// Pausa antes de que mueva un motor: corta contra un humano, configurable si solo juegan motores.
+    /// Pause before an engine moves: short against a human, configurable when only engines play.
     fn engine_delay(&self) -> Duration {
         if self.human_count() == 0 { Duration::from_secs_f32(self.settings.engine_delay) } else { MIN_ENGINE_DELAY }
     }
 
-    /// Le toca a un motor que todavia no ha empezado a pensar porque esta en la pausa entre jugadas.
+    /// It is an engine's turn but it has not started thinking because of the pause between moves.
     fn waiting_engine_delay(&self) -> bool {
         self.job.is_none() && !self.human_to_move() && self.last_move_at.elapsed() < self.engine_delay()
     }
 
     fn clock_running(&self) -> bool {
-        // la pausa entre jugadas es para mirar el tablero: no cuenta en el reloj del motor
+        // the pause between moves is for watching the board: it does not count on the engine's clock
         self.phase == Phase::Playing
             && self.settings.time_mode == TimeMode::Clock
             && !self.paused
@@ -459,7 +459,7 @@ impl ChessApp {
             && !self.waiting_engine_delay()
     }
 
-    /// Descuenta el tiempo transcurrido al jugador que mueve.
+    /// Charges the elapsed time to the side to move.
     fn tick_clock(&mut self) {
         if !self.clock_running() {
             self.clock.last_tick = None;
@@ -483,7 +483,7 @@ impl ChessApp {
         self.cancel_hint();
         self.view_ply = None;
         self.board.clear_selection();
-        // contra un motor se deshace tambien su respuesta para volver al turno del humano
+        // against an engine, its reply is taken back too so it is the human's turn again
         let plies = if self.human_count() == 1 { 2 } else { 1 };
         for _ in 0..plies {
             self.game.undo();
@@ -525,7 +525,7 @@ impl ChessApp {
         }
     }
 
-    /// Lanza el motor del turno actual en otro hilo si corresponde.
+    /// Starts the engine whose turn it is on another thread, if appropriate.
     fn maybe_start_engine(&mut self, ctx: &egui::Context) {
         if self.phase != Phase::Playing || self.job.is_some() || self.paused || self.ending().is_some() {
             return;
@@ -538,7 +538,7 @@ impl ChessApp {
             return;
         }
 
-        // el nivel puede haber cambiado desde la ultima jugada
+        // the level may have changed since the last move
         let level = self.settings.level(color);
         if self.engine_levels[index(color)] != level {
             engine.lock().unwrap_or_else(|e| e.into_inner()).set_level(level);
@@ -621,7 +621,7 @@ impl ChessApp {
     }
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
-        // con un campo de texto activo las teclas son para el texto
+        // while a text field is focused, keys belong to the text
         if ctx.wants_keyboard_input() {
             return;
         }
@@ -771,7 +771,7 @@ impl ChessApp {
         card(ui, |ui| {
             section_title(ui, "Tiempo");
             ui.add_space(2.0);
-            // el control de tiempo se elige al preparar la partida
+            // the time control is chosen while setting up the game
             let setup = self.phase == Phase::Setup;
             ui.add_enabled_ui(setup, |ui| {
                 ui.horizontal(|ui| {
@@ -796,7 +796,7 @@ impl ChessApp {
                         ui.add(egui::Slider::new(&mut self.settings.clock_minutes, 0.5..=60.0).logarithmic(true).suffix(" min").max_decimals(1));
                         ui.add(egui::Slider::new(&mut self.settings.clock_increment, 0.0..=30.0).suffix(" s de incremento").max_decimals(0));
                     });
-                    // esto solo afecta a los motores y se puede cambiar en plena partida
+                    // this only affects engines and can be changed mid-game
                     if Color::ALL.iter().any(|&c| self.settings.player(c) != PlayerKind::Human) {
                         ui.add_space(2.0);
                         ui.label(RichText::new("Máximo del motor por jugada").color(MUTED));
@@ -808,7 +808,7 @@ impl ChessApp {
                     }
                 }
             }
-            // solo motores: una pausa entre jugadas para poder seguir la partida
+            // engines only: a pause between moves so the game can be followed
             if self.human_count() == 0 {
                 ui.add_space(2.0);
                 ui.label(RichText::new("Pausa entre jugadas").color(MUTED));
@@ -891,7 +891,7 @@ impl ChessApp {
 
             let sans = self.game.sans().to_vec();
             let current = self.view_ply.unwrap_or(sans.len());
-            // si la partida empieza con las negras, la primera jugada va en la columna derecha
+            // if the game starts with Black to move, the first move goes in the right column
             let offset = usize::from(self.game.start().turn() == Color::Black);
             let first_number = self.game.start().fullmoves().get() as usize;
             let scroll = std::mem::take(&mut self.scroll_moves);
@@ -957,7 +957,7 @@ impl ChessApp {
     }
 
     fn board_area(&mut self, ui: &mut Ui) {
-        // espacio que queda debajo de los menus
+        // space left below the menus
         let area = ui.available_rect_before_wrap();
         let avail = area.size();
         let line_h = 34.0;
@@ -980,7 +980,7 @@ impl ChessApp {
             eval_bar(ui, bar, self.eval, self.settings.flipped);
         }
 
-        // sombra del tablero
+        // board shadow
         ui.painter().rect_filled(board_rect.translate(vec2(0.0, 6.0)).expand(2.0), CornerRadius::same(6), Color32::from_black_alpha(90));
 
         let live = self.view_ply.is_none();
@@ -1155,7 +1155,7 @@ fn clock_widget(ui: &mut Ui, remaining: Duration, running: bool) {
     });
 }
 
-/// Barra vertical de evaluacion (blancas abajo salvo que el tablero este girado).
+/// Vertical evaluation bar (White at the bottom unless the board is flipped).
 fn eval_bar(ui: &Ui, rect: egui::Rect, eval: Option<Score>, flipped: bool) {
     let painter = ui.painter();
     let white_share = match eval {
@@ -1181,7 +1181,7 @@ fn eval_bar(ui: &Ui, rect: egui::Rect, eval: Option<Score>, flipped: bool) {
     if let Some(score) = eval {
         let text = format_score(score);
         let white_ahead = white_share >= 0.5;
-        // el texto va en el extremo del bando que va ganando
+        // the label goes at the end of the side that is ahead
         let at_bottom = white_ahead != flipped;
         let (pos, align) = if at_bottom {
             (rect.center_bottom() - vec2(0.0, 4.0), Align2::CENTER_BOTTOM)
@@ -1194,7 +1194,7 @@ fn eval_bar(ui: &Ui, rect: egui::Rect, eval: Option<Score>, flipped: bool) {
     }
 }
 
-/// Piezas que ha capturado `color` y ventaja de material.
+/// Pieces captured by `color` and material advantage.
 fn captured_pieces(ui: &mut Ui, pos: &shakmaty::Chess, color: Color) {
     const START: [(Role, i32); 5] = [(Role::Pawn, 8), (Role::Knight, 2), (Role::Bishop, 2), (Role::Rook, 2), (Role::Queen, 1)];
     let board = pos.board();
@@ -1208,7 +1208,7 @@ fn captured_pieces(ui: &mut Ui, pos: &shakmaty::Chess, color: Color) {
     let material = |c: Color| START.iter().map(|&(r, _)| (board.by_piece(Piece { color: c, role: r }).count() as i32) * value(r)).sum::<i32>();
     let advantage = material(color) - material(!color);
 
-    // en right_to_left lo primero queda a la derecha
+    // in right_to_left the first item ends up on the right
     if advantage > 0 {
         ui.label(RichText::new(format!("+{advantage}")).color(MUTED).strong());
     }
@@ -1254,7 +1254,7 @@ impl eframe::App for ChessApp {
         self.handle_keys(ctx);
         self.maybe_start_engine(ctx);
         if self.job.is_some() || self.hint_job.is_some() || self.clock_running() {
-            // refresca el cronometro de "pensando" y el reloj
+            // refreshes the "thinking" timer and the clock
             ctx.request_repaint_after(Duration::from_millis(100));
         }
 
@@ -1267,7 +1267,7 @@ impl eframe::App for ChessApp {
         egui::CentralPanel::default()
             .frame(Frame::new().fill(APP_BG).inner_margin(Margin::same(18)))
             .show(ctx, |ui| {
-                // los menus ocupan su propia fila y el tablero se coloca debajo
+                // the menus take their own row and the board goes below
                 self.top_menus(ui);
                 ui.add_space(8.0);
                 self.board_area(ui);

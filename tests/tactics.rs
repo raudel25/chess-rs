@@ -12,10 +12,10 @@ use shakmaty::{CastlingMode, Chess, Color, Move, Position};
 
 const MATE_IN_ONE_WHITE: (&str, &str) = ("r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4", "h5f7");
 const MATE_IN_ONE_BLACK: (&str, &str) = ("rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2", "d8h4");
-/// Sacrificio de dama: 1. De8+ Txe8 2. Txe8# (unica solucion).
+/// Queen sacrifice: 1. Qe8+ Rxe8 2. Rxe8# (only solution).
 const MATE_IN_TWO: (&str, &str) = ("r5k1/5ppp/8/8/8/8/4QPPP/4R1K1 w - - 0 1", "e2e8");
 const HANGING_QUEEN: (&str, &str) = ("rnb1kbnr/pppp1ppp/8/4p1q1/4P3/3P4/PPP2PPP/RNBQKBNR w KQkq - 0 3", "c1g5");
-/// Blancas ganadas: Df7 ahoga y Df8# da mate; el motor no debe ahogar.
+/// White is winning: Qf7 stalemates and Qf8# mates; the engine must not stalemate.
 const AVOID_STALEMATE: &str = "7k/8/6K1/5Q2/8/8/8/8 w - - 0 1";
 const FOOLS_MATE: &str = "rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3";
 
@@ -31,7 +31,7 @@ fn best(engine: &mut dyn Engine, fen: &str, secs: f32) -> Move {
     let game = Game::new(position(fen));
     engine
         .choose(&game.context(), Duration::from_secs_f32(secs), &AtomicBool::new(false), &mut |_| {})
-        .expect("hay jugadas legales")
+        .expect("there are legal moves")
 }
 
 fn engines() -> Vec<Box<dyn Engine>> {
@@ -103,7 +103,7 @@ fn mcts_reuses_tree_across_moves() {
 
 #[test]
 fn engines_move_in_repeated_position() {
-    // la posicion inicial aparece por segunda vez: no es tablas todavia y hay que jugar
+    // the starting position appears for the second time: not a draw yet, a move is required
     let mut game = Game::default();
     for uci_move in ["g1f3", "g8f6", "f3g1", "f6g8"] {
         let m = UciMove::from_ascii(uci_move.as_bytes()).unwrap().to_move(game.current()).unwrap();
@@ -124,7 +124,7 @@ fn eval_detects_mate_for_both_colors() {
     assert_eq!(evaluate_game(&position("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1"), Color::White), 0);
 }
 
-/// Refleja una FEN verticalmente intercambiando colores (sin enroques ni al paso).
+/// Mirrors a FEN vertically swapping colors (no castling rights or en passant).
 fn mirror(fen: &str) -> String {
     let parts: Vec<&str> = fen.split(' ').collect();
     let board: Vec<String> = parts[0]

@@ -1,4 +1,4 @@
-//! Stockfish como motor externo mediante el protocolo UCI.
+//! Stockfish as an external engine through the UCI protocol.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
@@ -12,12 +12,12 @@ use shakmaty::{CastlingMode, EnPassantMode, Move};
 
 use crate::engine::{Engine, GameContext, MAX_LEVEL, Score, SearchInfo};
 
-/// Nivel 1-10 a "Skill Level" de Stockfish (0-20).
+/// Level 1-10 to Stockfish's "Skill Level" (0-20).
 fn skill_for_level(level: u8) -> u8 {
     ((level.clamp(1, MAX_LEVEL) as u32 - 1) * 20 / (MAX_LEVEL as u32 - 1)) as u8
 }
 
-/// Busca el ejecutable: `STOCKFISH_PATH`, el `PATH` o las rutas habituales.
+/// Looks for the executable: `STOCKFISH_PATH`, the `PATH` or the usual locations.
 pub fn find_stockfish() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("STOCKFISH_PATH") {
         return Some(PathBuf::from(path));
@@ -38,7 +38,7 @@ pub struct StockfishEngine {
 }
 
 impl StockfishEngine {
-    /// Arranca Stockfish con un nivel de juego entre 1 y `MAX_LEVEL`.
+    /// Starts Stockfish with a playing level between 1 and `MAX_LEVEL`.
     pub fn new(level: u8) -> Result<StockfishEngine, String> {
         let skill = skill_for_level(level);
         let path = find_stockfish().ok_or("no se encontro el ejecutable de Stockfish (instalalo o define STOCKFISH_PATH)")?;

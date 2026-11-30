@@ -1,4 +1,4 @@
-//! Imagenes SVG de las piezas (set Cburnett, Wikimedia Commons).
+//! SVG images of the pieces (Cburnett set, Wikimedia Commons).
 
 use eframe::egui::{ImageSource, include_image};
 use shakmaty::{Color, Piece, Role};

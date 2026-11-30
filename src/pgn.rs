@@ -1,4 +1,4 @@
-//! Lectura y escritura de partidas en PGN y de posiciones en FEN.
+//! Reading and writing games in PGN and positions in FEN.
 
 use shakmaty::fen::Fen;
 use shakmaty::san::San;
@@ -6,18 +6,18 @@ use shakmaty::{CastlingMode, Chess, Color, EnPassantMode, Position};
 
 use crate::game::{Game, GameStatus};
 
-/// FEN de una posicion.
+/// FEN of a position.
 pub fn to_fen(pos: &Chess) -> String {
     Fen::from_position(pos, EnPassantMode::Legal).to_string()
 }
 
-/// Posicion a partir de una FEN.
+/// Position from a FEN.
 pub fn parse_fen(text: &str) -> Result<Chess, String> {
     let fen = Fen::from_ascii(text.trim().as_bytes()).map_err(|e| format!("FEN invalida: {e}"))?;
     fen.into_position(CastlingMode::Standard).map_err(|e| format!("posicion ilegal: {e}"))
 }
 
-/// Resultado en notacion PGN.
+/// Result in PGN notation.
 pub fn result_token(status: GameStatus) -> &'static str {
     match status {
         GameStatus::Ongoing => "*",
@@ -30,13 +30,13 @@ pub fn result_token(status: GameStatus) -> &'static str {
 pub struct PgnHeaders<'a> {
     pub white: &'a str,
     pub black: &'a str,
-    /// Fecha en formato `AAAA.MM.DD`.
+    /// Date as `YYYY.MM.DD`.
     pub date: &'a str,
-    /// `1-0`, `0-1`, `1/2-1/2` o `*`.
+    /// `1-0`, `0-1`, `1/2-1/2` or `*`.
     pub result: &'a str,
 }
 
-/// Escribe la partida en PGN.
+/// Writes the game as PGN.
 pub fn write_pgn(game: &Game, headers: &PgnHeaders) -> String {
     let mut out = String::new();
     let tags = [
@@ -58,7 +58,7 @@ pub fn write_pgn(game: &Game, headers: &PgnHeaders) -> String {
     }
     out.push('\n');
 
-    // texto de las jugadas, cortado en lineas de como mucho 80 caracteres
+    // movetext, wrapped at 80 characters
     let mut tokens = Vec::new();
     let mut number = start.fullmoves().get();
     let mut white_to_move = start.turn() == Color::White;
@@ -93,7 +93,7 @@ pub fn write_pgn(game: &Game, headers: &PgnHeaders) -> String {
     out
 }
 
-/// Quita comentarios `{...}` y `;...`, variantes `(...)` y anotaciones `$n`.
+/// Strips `{...}` and `;...` comments, `(...)` variations and `$n` annotations.
 fn strip_movetext(text: &str) -> String {
     let mut out = String::new();
     let (mut braces, mut parens, mut line_comment) = (false, 0u32, false);
@@ -123,7 +123,7 @@ fn strip_movetext(text: &str) -> String {
     out
 }
 
-/// Lee una partida en PGN (solo la linea principal de la primera partida).
+/// Reads a PGN game (only the main line of the first game).
 pub fn read_pgn(text: &str) -> Result<Game, String> {
     let mut start = Chess::default();
     let mut movetext = String::new();
@@ -146,13 +146,13 @@ pub fn read_pgn(text: &str) -> Result<Game, String> {
         if raw.starts_with('$') || matches!(raw, "1-0" | "0-1" | "1/2-1/2" | "*") {
             continue;
         }
-        // numeros de jugada, sueltos o pegados a la jugada: "12.", "12...", "12.e4"
+        // move numbers, alone or glued to the move: "12.", "12...", "12.e4"
         let token = match raw.find(|c: char| !c.is_ascii_digit()) {
             None => continue,
             Some(i) if i > 0 && raw[i..].starts_with('.') => raw[i..].trim_start_matches('.'),
             _ => raw,
         };
-        // algunos programas escriben el enroque con ceros
+        // some programs write castling with zeros
         let token = token.replace("0-0-0", "O-O-O").replace("0-0", "O-O");
         let clean = token.trim_end_matches(['+', '#', '!', '?']);
         if clean.is_empty() {
@@ -167,27 +167,27 @@ pub fn read_pgn(text: &str) -> Result<Game, String> {
     Ok(game)
 }
 
-/// Lee una posicion FEN o una partida PGN, segun lo que parezca el texto.
+/// Reads a FEN position or a PGN game, depending on what the text looks like.
 pub fn read_game(text: &str) -> Result<Game, String> {
     let text = text.trim();
     if text.is_empty() {
         return Err("no hay texto".into());
     }
-    // una FEN es una sola linea con las filas separadas por '/'
+    // a FEN is a single line with the ranks separated by '/'
     if !text.contains('\n') && !text.starts_with('[') && text.split_whitespace().next().is_some_and(|b| b.matches('/').count() == 7) {
         return parse_fen(text).map(Game::new);
     }
     read_pgn(text)
 }
 
-/// Fecha UTC de hoy en formato PGN (`AAAA.MM.DD`).
+/// Today's UTC date in PGN format (`YYYY.MM.DD`).
 pub fn today() -> String {
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let (y, m, d) = civil_from_days((secs / 86_400) as i64);
     format!("{y:04}.{m:02}.{d:02}")
 }
 
-/// Dias desde 1970-01-01 a fecha civil (algoritmo de Howard Hinnant).
+/// Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
 fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);

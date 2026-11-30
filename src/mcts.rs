@@ -1,5 +1,5 @@
-//! Monte Carlo Tree Search con evaluacion por quiescence search, priors PUCT,
-//! solver de mates e implicit minimax backups.
+//! Monte Carlo Tree Search with quiescence search evaluation, PUCT priors,
+//! a mate solver and implicit minimax backups.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -13,19 +13,19 @@ use crate::engine::{Engine, GameContext, MAX_LEVEL, Score, SearchInfo, hash};
 const NONE: u32 = u32::MAX;
 const WIN: i8 = 1;
 const LOSS: i8 = -1;
-/// Si el arbol reutilizado crece mas que esto, se descarta.
+/// A reused tree larger than this is discarded.
 const MAX_NODES: usize = 4_000_000;
 const REPORT_INTERVAL: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy, Debug)]
 pub struct MctsParams {
-    /// Peso de la exploracion en PUCT.
+    /// Exploration weight in PUCT.
     pub c_puct: f32,
-    /// Peso del valor minimax frente al promedio de las simulaciones.
+    /// Weight of the minimax value against the average of the simulations.
     pub minimax_weight: f32,
-    /// Escala de centipeones a [-1, 1].
+    /// Scale from centipawns to [-1, 1].
     pub value_scale: f32,
-    /// Temperatura del softmax de los priors.
+    /// Softmax temperature of the priors.
     pub prior_temperature: f32,
 }
 
@@ -35,23 +35,23 @@ impl Default for MctsParams {
     }
 }
 
-/// Nodo del arbol. Los valores estan en la perspectiva del jugador que movio hacia el nodo.
+/// Tree node. Values are from the point of view of the player who moved into the node.
 #[derive(Clone, Debug)]
 struct Node {
     parent: u32,
     mv: Option<Move>,
-    /// Los hijos se crean juntos y ocupan posiciones contiguas del arena.
+    /// Children are created together and take contiguous slots in the arena.
     first_child: u32,
     num_children: u32,
     prior: f32,
     visits: u32,
     value_sum: f32,
-    /// Valor minimax del subarbol.
+    /// Minimax value of the subtree.
     minimax: f32,
     expanded: bool,
-    /// Valor exacto si la partida termina en el nodo.
+    /// Exact value if the game ends at this node.
     terminal: Option<f32>,
-    /// WIN / LOSS si el resultado esta demostrado (mate).
+    /// WIN / LOSS if the result is proven (mate).
     proven: i8,
 }
 
@@ -72,7 +72,7 @@ impl Node {
         }
     }
 
-    /// Mezcla del promedio de las simulaciones y el valor minimax.
+    /// Mix of the simulations' average and the minimax value.
     fn q(&self, minimax_weight: f32) -> f32 {
         if self.proven != 0 {
             return self.proven as f32;
@@ -96,18 +96,18 @@ pub struct Mcts {
     pub params: MctsParams,
     nodes: Vec<Node>,
     root: u32,
-    /// Jugadas de la partida que llevan a la raiz actual (para reutilizar el arbol).
+    /// Game moves leading to the current root (to reuse the tree).
     root_moves: Vec<Move>,
     evaluator: AlphaBeta,
-    /// Hashes de la partida + del camino de la iteracion actual.
+    /// Hashes of the game plus the current iteration's path.
     path: Vec<u64>,
-    /// Iteraciones maximas por jugada (niveles de juego).
+    /// Maximum iterations per move (playing levels).
     max_iterations: u64,
-    /// Temperatura de la eleccion final: 0 juega la mas visitada; mayor, mas al azar.
+    /// Temperature of the final choice: 0 plays the most visited move; higher is more random.
     temperature: f32,
 }
 
-/// Iteraciones maximas y temperatura de cada nivel, del 1 al 9. En el 10 no hay limite ni azar.
+/// Maximum iterations and temperature of each level, from 1 to 9. Level 10 has no limit and no randomness.
 const LEVELS: [(u64, f32); 9] =
     [(30, 1.5), (60, 1.2), (120, 1.0), (250, 0.8), (500, 0.6), (1_000, 0.45), (2_000, 0.3), (4_000, 0.2), (8_000, 0.1)];
 
@@ -144,7 +144,7 @@ impl Mcts {
         self.root_moves.clear();
     }
 
-    /// Reutiliza el subarbol que corresponde a las jugadas hechas desde la ultima busqueda.
+    /// Reuses the subtree matching the moves played since the last search.
     fn reuse_root(&mut self, moves: &[Move]) -> bool {
         if self.root == NONE || self.nodes.len() > MAX_NODES || !moves.starts_with(&self.root_moves) {
             return false;
@@ -231,7 +231,7 @@ impl Mcts {
         }
     }
 
-    /// Jugada final: un mate demostrado, o el hijo mas visitado que no pierda.
+    /// Final move: a proven mate, or the most visited child that does not lose.
     fn best_child(&self, node: u32) -> usize {
         let children = self.nodes[node as usize].children();
         if let Some(c) = children.clone().find(|&c| self.nodes[c].proven == WIN) {
@@ -244,11 +244,11 @@ impl Mcts {
             .filter(|&c| self.nodes[c].proven != LOSS)
             .max_by(|a, b| key(a).partial_cmp(&key(b)).unwrap())
             .or_else(|| children.max_by(|a, b| key(a).partial_cmp(&key(b)).unwrap()))
-            .expect("la raiz tiene hijos")
+            .expect("the root has children")
     }
 
-    /// Eleccion al azar con probabilidad proporcional a visitas^(1/temperatura), para los niveles bajos.
-    /// Un mate demostrado se juega siempre, y una jugada que pierde por mate nunca si hay otra.
+    /// Random choice with probability proportional to visits^(1/temperature), for the low levels.
+    /// A proven mate is always played, and a move that gets mated never is if there is another.
     fn sample_child(&self, node: u32) -> usize {
         let children = self.nodes[node as usize].children();
         if let Some(c) = children.clone().find(|&c| self.nodes[c].proven == WIN) {
@@ -298,7 +298,7 @@ impl Mcts {
         let mut node = self.root as usize;
         let mut pos = root_pos.clone();
 
-        // seleccion
+        // selection
         loop {
             let n = &self.nodes[node];
             if !n.expanded || n.num_children == 0 || n.proven != 0 {
@@ -306,10 +306,10 @@ impl Mcts {
             }
             self.path.push(hash(&pos));
             node = self.select_child(node);
-            pos.play_unchecked(self.nodes[node].mv.expect("los hijos tienen jugada"));
+            pos.play_unchecked(self.nodes[node].mv.expect("children have a move"));
         }
 
-        // expansion y evaluacion
+        // expansion and evaluation
         let n = &self.nodes[node];
         let value = if n.proven != 0 {
             n.proven as f32
@@ -322,8 +322,8 @@ impl Mcts {
         self.backpropagation(node, value);
     }
 
-    /// Crea todos los hijos evaluandolos con quiescence search.
-    /// Devuelve el valor del nodo para el jugador que movio hacia el.
+    /// Creates every child, evaluating them with quiescence search.
+    /// Returns the node's value for the player who moved into it.
     fn expand(&mut self, node: u32, pos: &Chess) -> f32 {
         let h = hash(pos);
         let first = self.nodes.len() as u32;
@@ -370,7 +370,7 @@ impl Mcts {
         n.first_child = first;
         n.num_children = count;
 
-        // priors: softmax de las evaluaciones
+        // priors: softmax of the evaluations
         let temperature = self.params.prior_temperature;
         let children = &mut self.nodes[first as usize..];
         let mut total = 0.0;
@@ -390,7 +390,7 @@ impl Mcts {
         -top
     }
 
-    /// `parent_hash` es el hash de la posicion anterior a `pos`, que aun no esta en `path`.
+    /// `parent_hash` is the hash of the position before `pos`, which is not in `path` yet.
     fn is_repetition(&self, pos: &Chess, parent_hash: u64) -> bool {
         let h = hash(pos);
         let window = pos.halfmoves() as usize;
@@ -420,7 +420,7 @@ impl Mcts {
 
             let p = &mut self.nodes[parent];
             p.minimax = -best;
-            // propagar resultados demostrados
+            // propagate proven results
             if p.proven == 0 {
                 if proven == WIN {
                     p.proven = LOSS;
@@ -433,7 +433,7 @@ impl Mcts {
     }
 }
 
-/// Jugador MCTS.
+/// MCTS player.
 pub struct MctsEngine {
     mcts: Mcts,
 }

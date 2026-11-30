@@ -1,11 +1,11 @@
-//! Evaluacion estatica: material + tablas posicionales.
+//! Classic static evaluation: material + positional tables.
 
 use shakmaty::{Board, Chess, Color, Position, Role, Square};
 
 pub const MATE_SCORE: i32 = 100_000;
 pub const INF: i32 = 1_000_000;
 
-/// Un mate a `ply` jugadas o menos de distancia se reconoce por estar cerca de `MATE_SCORE`.
+/// A mate `ply` moves away or closer is recognised by being close to `MATE_SCORE`.
 pub const MATE_THRESHOLD: i32 = MATE_SCORE - 1_000;
 
 pub const fn piece_value(role: Role) -> i32 {
@@ -19,7 +19,7 @@ pub const fn piece_value(role: Role) -> i32 {
     }
 }
 
-// Tablas escritas desde la perspectiva de las blancas con la fila 8 primero (indice 0 = a8).
+// Tables written from White's point of view with rank 8 first (index 0 = a8).
 #[rustfmt::skip]
 const PAWNS: [i32; 64] = [
      0,  0,   0,   0,   0,   0,  0,  0,
@@ -103,16 +103,16 @@ const fn table(role: Role) -> &'static [i32; 64] {
     }
 }
 
-/// Valor material + posicional de una pieza en una casilla (a1 = 0).
+/// Material + positional value of a piece on a square (a1 = 0).
 #[inline]
 pub fn piece_square(role: Role, color: Color, square: Square) -> i32 {
     let sq = square.to_usize();
-    // las blancas invierten solo la fila: a1 (0) corresponde al indice 56 de la tabla
+    // White flips only the rank: a1 (0) maps to table index 56
     let index = if color.is_white() { sq ^ 56 } else { sq };
     piece_value(role) + table(role)[index]
 }
 
-/// Material y posicion desde la perspectiva de `color`.
+/// Material and position from `color`'s point of view.
 pub fn material_position(board: &Board, color: Color) -> i32 {
     let mut score = 0;
     for role in Role::ALL {
@@ -127,13 +127,13 @@ pub fn material_position(board: &Board, color: Color) -> i32 {
     score
 }
 
-/// Evaluacion estatica desde la perspectiva del jugador que mueve (sin detectar fin de partida).
+/// Static evaluation from the side to move's point of view (does not detect the end of the game).
 #[inline]
 pub fn evaluate_static(pos: &Chess) -> i32 {
     material_position(pos.board(), pos.turn())
 }
 
-/// Evaluacion completa desde la perspectiva de `color`, detectando mate y tablas.
+/// Full evaluation from `color`'s point of view, detecting mate and draws.
 pub fn evaluate_game(pos: &Chess, color: Color) -> i32 {
     if pos.is_checkmate() {
         return if pos.turn() == color { -MATE_SCORE } else { MATE_SCORE };

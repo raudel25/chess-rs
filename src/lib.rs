@@ -1,4 +1,4 @@
-//! Motores de ajedrez: MiniMax (alfa-beta), Monte Carlo Tree Search, voraz, aleatorio y Stockfish.
+//! Chess engines: MiniMax (alpha-beta), Monte Carlo Tree Search, greedy, random and Stockfish.
 
 pub mod alphabeta;
 pub mod engine;
@@ -13,7 +13,7 @@ pub use engine::{Engine, GameContext, MAX_LEVEL, Score, SearchInfo};
 
 use std::fmt;
 
-/// Tipos de jugador disponibles.
+/// Available player types.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PlayerKind {
     Human,
@@ -46,7 +46,7 @@ impl PlayerKind {
         }
     }
 
-    /// Crea el motor correspondiente con un nivel entre 1 y `MAX_LEVEL` (`None` para el humano).
+    /// Creates the matching engine with a level between 1 and `MAX_LEVEL` (`None` for the human).
     pub fn create_engine(self, level: u8) -> Result<Option<Box<dyn Engine>>, String> {
         let mut engine: Box<dyn Engine> = match self {
             PlayerKind::Human => return Ok(None),
@@ -60,12 +60,12 @@ impl PlayerKind {
         Ok(Some(engine))
     }
 
-    /// Si el motor tiene niveles de juego.
+    /// Whether the engine has playing levels.
     pub fn has_levels(self) -> bool {
         matches!(self, PlayerKind::MiniMax | PlayerKind::Mcts | PlayerKind::Stockfish)
     }
 
-    /// Si el motor usa el tiempo por jugada (los simples responden al instante).
+    /// Whether the engine uses the time per move (the simple ones answer instantly).
     pub fn uses_time(self) -> bool {
         matches!(self, PlayerKind::MiniMax | PlayerKind::Mcts | PlayerKind::Stockfish)
     }

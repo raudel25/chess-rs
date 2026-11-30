@@ -1,4 +1,4 @@
-//! Dibujo del tablero e interaccion (clic o arrastrar, coronacion, animacion).
+//! Board drawing and interaction (click or drag, promotion, animation).
 
 use std::time::{Duration, Instant};
 
@@ -31,7 +31,7 @@ impl BoardTheme {
         }
     }
 
-    /// (casilla clara, casilla oscura)
+    /// (light square, dark square)
     pub fn colors(self) -> (Color32, Color32) {
         match self {
             BoardTheme::Wood => (Color32::from_rgb(240, 217, 181), Color32::from_rgb(181, 136, 99)),
@@ -46,9 +46,9 @@ pub struct BoardOptions {
     pub theme: BoardTheme,
     pub show_coordinates: bool,
     pub show_legal_moves: bool,
-    /// El humano puede mover las piezas de este color.
+    /// The human may move the pieces of this color.
     pub interactive: Option<Color>,
-    /// Flechas a dibujar sobre el tablero (pista, jugada que piensa el motor).
+    /// Arrows drawn over the board (hint, move the engine is considering).
     pub arrows: Vec<(Move, Color32)>,
 }
 
@@ -56,7 +56,7 @@ pub struct BoardOptions {
 pub struct BoardState {
     selected: Option<Square>,
     dragging: Option<Square>,
-    /// Origen y destino de una coronacion pendiente de elegir pieza.
+    /// Origin and target of a promotion waiting for the piece choice.
     promotion: Option<(Square, Square)>,
     animation: Option<(Move, Instant)>,
 }
@@ -68,7 +68,7 @@ impl BoardState {
         self.promotion = None;
     }
 
-    /// Anima una jugada que acaba de hacerse (la pieza ya esta en su destino).
+    /// Animates a move that was just played (the piece is already on its target).
     pub fn animate(&mut self, m: Move) {
         self.animation = Some((m, Instant::now()));
     }
@@ -110,8 +110,8 @@ fn ease_out(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
 }
 
-/// Casilla de destino del rey. En el enroque shakmaty usa la casilla de la torre como `to()`,
-/// pero en el tablero el rey termina en g1/c1 (o g8/c8).
+/// Target square of the king. For castling shakmaty uses the rook's square as `to()`,
+/// but on the board the king ends up on g1/c1 (or g8/c8).
 fn destination(m: Move) -> Square {
     match m.castling_side() {
         Some(side) => Square::from_coords(side.king_to_file(), m.to().rank()),
@@ -119,7 +119,7 @@ fn destination(m: Move) -> Square {
     }
 }
 
-/// Piezas que se desplazan en una jugada (origen, destino): dos en el enroque.
+/// Pieces moved by a move (origin, target): two when castling.
 fn displacements(m: Move) -> Vec<(Square, Square)> {
     match (m.from(), m.castling_side()) {
         (Some(king), Some(side)) => {
@@ -134,12 +134,12 @@ fn displacements(m: Move) -> Vec<(Square, Square)> {
     }
 }
 
-/// La jugada va de `from` a `to`, aceptando para el enroque tanto la casilla final del rey como la de la torre.
+/// The move goes from `from` to `to`, accepting for castling either the king's final square or the rook's.
 fn goes_to(m: &Move, from: Square, to: Square) -> bool {
     m.from() == Some(from) && (destination(*m) == to || m.to() == to)
 }
 
-/// Flecha de casilla a casilla, con la punta en el centro de la casilla de destino.
+/// Arrow from square to square, with its tip at the center of the target square.
 fn draw_arrow(painter: &Painter, from: Pos2, to: Pos2, square: f32, color: Color32) {
     let delta = to - from;
     if delta.length() < 1.0 {
@@ -154,7 +154,7 @@ fn draw_arrow(painter: &Painter, from: Pos2, to: Pos2, square: f32, color: Color
     painter.add(Shape::convex_polygon(vec![to, shaft_end + normal * half_head, shaft_end - normal * half_head], color, Stroke::NONE));
 }
 
-/// Dibuja el tablero en `rect`. Devuelve la jugada que haya completado el humano.
+/// Draws the board in `rect`. Returns the move the human completed, if any.
 pub fn show(
     ui: &mut Ui,
     rect: Rect,
@@ -175,14 +175,14 @@ pub fn show(
     let legal = if interactive.is_some() { pos.legal_moves() } else { Default::default() };
     let pointer = ui.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos()));
 
-    // casillas
+    // squares
     for sq in Square::ALL {
         let r = geo.square_rect(sq);
         let is_light = (sq.file().to_u32() + sq.rank().to_u32()) % 2 == 1;
         painter.rect_filled(r, CornerRadius::ZERO, if is_light { light } else { dark });
     }
 
-    // ultima jugada
+    // last move
     if let Some(m) = last_move {
         let highlight = Color32::from_rgba_unmultiplied(255, 221, 51, 95);
         for sq in m.from().into_iter().chain([destination(m)]) {
@@ -190,7 +190,7 @@ pub fn show(
         }
     }
 
-    // rey en jaque
+    // king in check
     if pos.is_check() {
         if let Some(king) = pos.board().king_of(pos.turn()) {
             let r = geo.square_rect(king);
@@ -201,7 +201,7 @@ pub fn show(
         }
     }
 
-    // seleccion y jugadas legales
+    // selection and legal moves
     if let Some(sel) = state.selected {
         painter.rect_filled(geo.square_rect(sel), CornerRadius::ZERO, Color32::from_rgba_unmultiplied(20, 110, 60, 110));
         if opts.show_legal_moves {
@@ -217,14 +217,14 @@ pub fn show(
         }
     }
 
-    // casilla bajo el puntero mientras se arrastra
+    // square under the pointer while dragging
     if state.dragging.is_some() {
         if let Some(sq) = pointer.and_then(|p| geo.square_at(p)) {
             painter.rect_stroke(geo.square_rect(sq), CornerRadius::ZERO, Stroke::new(3.0, with_alpha(Color32::WHITE, 170)), StrokeKind::Inside);
         }
     }
 
-    // coordenadas
+    // coordinates
     if opts.show_coordinates {
         let font = FontId::proportional((geo.square * 0.18).clamp(9.0, 16.0));
         for i in 0..8u32 {
@@ -242,7 +242,7 @@ pub fn show(
         }
     }
 
-    // piezas
+    // pieces
     let animation = state.animation.filter(|(_, t)| t.elapsed() < ANIMATION);
     if animation.is_none() {
         state.animation = None;
@@ -275,13 +275,13 @@ pub fn show(
 
     let mut result = None;
 
-    // coronacion: menu sobre la columna de destino
+    // promotion: menu over the target file
     if let Some((from, to)) = state.promotion {
         painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_black_alpha(110));
         let color = pos.turn();
         let mut chosen = None;
         for (i, role) in PROMOTION_ROLES.into_iter().enumerate() {
-            // las opciones bajan desde la fila de coronacion hacia el centro
+            // the options go from the promotion rank towards the center
             let step = if (color == Color::White) != opts.flipped { i as f32 } else { -(i as f32) };
             let r = geo.square_rect(to).translate(vec2(0.0, step * geo.square));
             let hovered = pointer.is_some_and(|p| r.contains(p));
@@ -300,7 +300,7 @@ pub fn show(
         return result;
     }
 
-    // interaccion
+    // interaction
     if let Some(color) = interactive {
         let own_piece = |sq: Square| pos.board().color_at(sq) == Some(color);
         let try_move = |state: &mut BoardState, from: Square, to: Square| -> Option<Move> {
@@ -338,7 +338,7 @@ pub fn show(
         if response.clicked() {
             if let Some(sq) = pointer.and_then(|p| geo.square_at(p)) {
                 match state.selected {
-                    // la torre propia es destino valido cuando el rey seleccionado puede enrocar
+                    // an own rook is a valid target when the selected king can castle
                     Some(from) if from != sq && (!own_piece(sq) || legal.iter().any(|m| m.is_castle() && goes_to(m, from, sq))) => {
                         result = try_move(state, from, sq);
                         if result.is_none() && state.promotion.is_none() {
@@ -351,7 +351,7 @@ pub fn show(
             }
         }
 
-        // pieza arrastrada siguiendo al puntero
+        // dragged piece following the pointer
         if let (Some(from), Some(p)) = (state.dragging, pointer) {
             if let Some(piece) = pos.board().piece_at(from) {
                 let size = geo.square * 1.12;
@@ -371,7 +371,7 @@ pub fn show(
     result
 }
 
-/// Dibuja una pieza pequena en la posicion dada (para iconos y piezas capturadas).
+/// Draws a small piece at the given position (for icons and captured pieces).
 pub fn piece_icon(ui: &Ui, piece: Piece, center: Pos2, size: f32) {
     Image::new(pieces::image(piece)).paint_at(ui, Rect::from_center_size(center, Vec2::splat(size)));
 }
@@ -394,7 +394,7 @@ mod tests {
         for m in &moves {
             let king_to = destination(*m);
             assert!(king_to == Square::G1 || king_to == Square::C1);
-            // vale soltar el rey en su casilla final o sobre la torre
+            // dropping the king on its final square or on the rook both work
             assert!(goes_to(m, Square::E1, king_to));
             assert!(goes_to(m, Square::E1, m.to()));
         }

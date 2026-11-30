@@ -1,4 +1,4 @@
-//! Jugadores simples: aleatorio y voraz.
+//! Simple players: random and greedy.
 
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -10,7 +10,7 @@ use shakmaty::{Move, Position};
 use crate::engine::{Engine, GameContext, SearchInfo};
 use crate::eval::evaluate_game;
 
-/// Juega una jugada legal al azar.
+/// Plays a random legal move.
 pub struct RandomEngine;
 
 impl Engine for RandomEngine {
@@ -23,7 +23,7 @@ impl Engine for RandomEngine {
     }
 }
 
-/// Elige la jugada con mejor evaluacion inmediata (profundidad 1).
+/// Picks the move with the best immediate evaluation (depth 1).
 pub struct GreedyEngine;
 
 impl Engine for GreedyEngine {
@@ -40,7 +40,7 @@ impl Engine for GreedyEngine {
             .map(|m| {
                 let mut child = ctx.pos.clone();
                 child.play_unchecked(m);
-                // el ruido rompe empates entre jugadas equivalentes
+                // the noise breaks ties between equivalent moves
                 (evaluate_game(&child, us) * 10 + rng.random_range(0..10), m)
             })
             .max_by_key(|(score, _)| *score)

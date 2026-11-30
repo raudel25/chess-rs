@@ -1,4 +1,4 @@
-//! Estado de una partida: posiciones, jugadas y deteccion de fin.
+//! Game state: positions, moves and end-of-game detection.
 
 use shakmaty::san::SanPlus;
 use shakmaty::{Chess, Color, Move, Position};
@@ -42,7 +42,7 @@ impl GameStatus {
 
 #[derive(Clone)]
 pub struct Game {
-    /// `positions[0]` es la posicion inicial; `positions[i]` es la posicion tras `moves[i - 1]`.
+    /// `positions[0]` is the starting position; `positions[i]` is the position after `moves[i - 1]`.
     positions: Vec<Chess>,
     moves: Vec<Move>,
     sans: Vec<String>,
@@ -66,10 +66,10 @@ impl Game {
     }
 
     pub fn current(&self) -> &Chess {
-        self.positions.last().expect("siempre hay una posicion")
+        self.positions.last().expect("there is always a position")
     }
 
-    /// Posicion tras `ply` medias jugadas.
+    /// Position after `ply` half-moves.
     pub fn position_at(&self, ply: usize) -> &Chess {
         &self.positions[ply.min(self.moves.len())]
     }
@@ -90,7 +90,7 @@ impl Game {
         self.moves.last().copied()
     }
 
-    /// Juega una jugada si es legal.
+    /// Plays a move if it is legal.
     pub fn play(&mut self, m: Move) -> bool {
         let pos = self.current();
         if !pos.is_legal(m) {
@@ -105,7 +105,7 @@ impl Game {
         true
     }
 
-    /// Deshace la ultima jugada.
+    /// Takes back the last move.
     pub fn undo(&mut self) -> Option<Move> {
         let m = self.moves.pop()?;
         self.positions.pop();
@@ -129,14 +129,14 @@ impl Game {
         if pos.halfmoves() >= 100 {
             return GameStatus::FiftyMoves;
         }
-        let h = *self.hashes.last().expect("siempre hay un hash");
+        let h = *self.hashes.last().expect("there is always a hash");
         if self.hashes.iter().filter(|&&x| x == h).count() >= 3 {
             return GameStatus::Repetition;
         }
         GameStatus::Ongoing
     }
 
-    /// Contexto para que un motor piense sobre la posicion actual.
+    /// Context for an engine to think about the current position.
     pub fn context(&self) -> GameContext<'_> {
         GameContext {
             start: self.start(),

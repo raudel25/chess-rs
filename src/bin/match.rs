@@ -1,4 +1,4 @@
-//! Partidas entre motores sin interfaz grafica.
+//! Engine-vs-engine games without a graphical interface.
 //!
 //! cargo run --release --bin match -- --white minimax --black mcts --games 10 --time 1
 
@@ -22,7 +22,7 @@ struct Options {
     max_plies: usize,
     random_plies: usize,
     threads: usize,
-    /// Niveles de los motores `--white` y `--black` (alternan colores).
+    /// Levels of the `--white` and `--black` engines (they alternate colors).
     level_a: u8,
     level_b: u8,
     mcts: MctsParams,
@@ -86,12 +86,12 @@ fn create(kind: PlayerKind, level: u8, o: &Options) -> Box<dyn Engine> {
         engine.set_level(level);
         return Box::new(engine);
     }
-    kind.create_engine(level).unwrap_or_else(|e| panic!("{e}")).expect("no es humano")
+    kind.create_engine(level).unwrap_or_else(|e| panic!("{e}")).expect("not a human")
 }
 
 #[derive(Default)]
 struct Stats {
-    /// Victorias del motor `--white` / `--black` (alternan colores) y tablas.
+    /// Wins of the `--white` / `--black` engine (they alternate colors) and draws.
     wins_a: usize,
     wins_b: usize,
     draws: usize,
@@ -102,7 +102,7 @@ struct Stats {
 }
 
 fn play_game(index: usize, o: &Options, stats: &Mutex<Stats>) {
-    // los colores alternan; cada pareja de partidas comparte apertura
+    // colors alternate; each pair of games shares its opening
     let a_is_white = index % 2 == 0;
     let (white_kind, black_kind) = if a_is_white { (o.white, o.black) } else { (o.black, o.white) };
     let (white_level, black_level) = if a_is_white { (o.level_a, o.level_b) } else { (o.level_b, o.level_a) };
@@ -123,7 +123,7 @@ fn play_game(index: usize, o: &Options, stats: &Mutex<Stats>) {
         let white_to_move = game.current().turn() == Color::White;
         let engine = if white_to_move { &mut white } else { &mut black };
         let start = Instant::now();
-        let m = engine.choose(&game.context(), o.time, &stop, &mut |_| {}).expect("hay jugadas legales");
+        let m = engine.choose(&game.context(), o.time, &stop, &mut |_| {}).expect("there are legal moves");
         if white_to_move {
             time_w += start.elapsed();
             moves_w += 1;
@@ -183,7 +183,7 @@ fn main() {
         })
         .collect();
     for w in workers {
-        w.join().expect("una partida fallo");
+        w.join().expect("a game failed");
     }
 
     let s = stats.lock().unwrap();
