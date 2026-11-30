@@ -7,6 +7,8 @@ pub mod game;
 pub mod mcts;
 pub mod pgn;
 pub mod players;
+pub mod puzzle;
+pub mod review;
 pub mod stockfish;
 
 pub use engine::{Engine, GameContext, MAX_LEVEL, Score, SearchInfo};

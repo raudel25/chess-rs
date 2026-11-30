@@ -159,3 +159,33 @@ fn game_detects_threefold_repetition() {
     assert_eq!(game.status(), GameStatus::Repetition);
     assert_eq!(game.sans()[0], "Nf3");
 }
+
+#[test]
+fn multi_pv_analysis() {
+    use chess_rs::alphabeta::AlphaBeta;
+    let pos = position(MATE_IN_TWO.0);
+    let mut search = AlphaBeta::new();
+    let analysis = search
+        .analyze(&pos, &[], 3, Duration::from_millis(500), &AtomicBool::new(false), &mut |_| {})
+        .expect("there is an analysis");
+    assert_eq!(analysis.lines.len(), 3);
+    // the best line is the forced mate, and its principal variation really mates
+    let best = &analysis.lines[0];
+    assert_eq!(best.score, Score::Mate(2));
+    assert_eq!(uci(best.moves[0]), MATE_IN_TWO.1);
+    let mut board = pos.clone();
+    for &m in &best.moves {
+        assert!(board.is_legal(m), "illegal move in the principal variation");
+        board.play_unchecked(m);
+    }
+    assert!(board.is_checkmate(), "the principal variation does not end in mate");
+    // the lines are different moves, ordered from best to worst
+    let first_moves: Vec<Move> = analysis.lines.iter().map(|l| l.moves[0]).collect();
+    assert!(first_moves[1] != first_moves[0] && first_moves[2] != first_moves[1] && first_moves[2] != first_moves[0]);
+    let cp = |s: Score| match s {
+        Score::Cp(c) => c,
+        Score::Mate(n) if n > 0 => 1_000_000 - n,
+        Score::Mate(n) => -1_000_000 - n,
+    };
+    assert!(analysis.lines.windows(2).all(|w| cp(w[0].score) >= cp(w[1].score)));
+}

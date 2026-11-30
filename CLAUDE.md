@@ -24,20 +24,34 @@ A library (`src/lib.rs`) plus two binaries: the interface (`src/main.rs` + `src/
   - Every engine must respect `limit` and the `stop` flag.
   - Engines run on another thread inside an `Arc<Mutex<Box<dyn Engine>>>`.
 - `eval.rs`: PeSTO tables per phase, pawn structure, bishop pair, rooks on open files. `piece_value` (simple values) is only used to order moves and prune.
-- `alphabeta.rs`: negamax with iterative deepening, TT, MVV-LVA, killers, null move, check extension and quiescence with delta pruning. The evaluation is pluggable (`with_eval`), which allows A/B testing of evaluations.
+- `alphabeta.rs`: negamax with iterative deepening, TT, MVV-LVA, killers, history heuristic, PVS, late move reductions (`lmr_reduction`, from depth 3 and the 4th move, quiet moves only), null move, check extension and quiescence with delta pruning. The evaluation is pluggable (`with_eval`), which allows A/B testing of evaluations.
   - Levels 1–9: node budget (`LEVELS`) plus a random pick among moves within a margin (`pick_with_margin`).
   - `root_scores` is bounded by nodes, time and depth: without those limits it could hang.
 - `mcts.rs`: node arena (`Vec<Node>`). Each expansion evaluates **all** children with quiescence. PUCT priors, mate solver, implicit minimax backups, tree reuse between moves.
   - Levels: iteration limit plus a temperature for the final choice.
+- `alphabeta.rs` also has the multi-line analysis (`analyze`: best move, then the best excluding it…) and `pv_from_tt`, used by the live analysis, the review and the puzzle generator.
+- `review.rs`: grades every move by the drop in winning chances (lichess formula and thresholds), plus accuracy and ACPL per side.
+- `puzzle.rs`: puzzle format (`FEN;UCI solution;theme`), move checking (any mate is accepted as the last move) and the bundled collection (`assets/puzzles.txt`, `include_str!`).
 - `game.rs`: positions, SAN, hashes and `GameStatus` (mate, stalemate, insufficient material, 50 moves, threefold repetition).
 - `pgn.rs`: lenient PGN reading (comments, variations, NAGs, castling with zeros) and FEN; PGN writing.
 - `ui/app.rs`: `Setup`/`Playing` phases, engines on threads, clock, hints (own full-strength engine), PGN/FEN and persistent settings (`Settings` with `#[serde(default)]`).
+- `ui/app/` (submodules of `app.rs`, so they can use its private fields): `review.rs` (review job and board annotations), `analysis.rs` (live analysis thread, paused while an engine thinks and off in puzzles), `puzzles.rs` (puzzle mode; the game in Play mode is stashed and restored).
+- `ui/sound.rs`: sounds synthesised as WAV in the temp folder and played with `afplay`/`paplay`/`aplay`; no audio crate (they would need downloading and system libraries). `ui/review_view.rs`: evaluation graph and review summary.
 - `ui/board.rs`: board drawing and interaction (click or drag, promotion, castling, arrows, animations).
 - `ui/i18n.rs`: interface translations (English and Spanish). See *i18n* below.
 - `ui/native_menu.rs` (macOS only): native menu bar with `muda`.
   - Each action is a `MenuAction`; `app.rs` runs them in `run_menu_action` with the same methods as the in-window menus (`copy_fen`, `toggle_pause`…).
   - Check marks are synced every frame and the menu is rebuilt when the language changes.
   - `muda` is a macOS-only dependency because it needs GTK on Linux. There the menus stay inside the window (`top_menus`).
+
+## Branches, CI and releases
+
+- `develop` is the working branch (default on GitHub). `main` only receives releases.
+- `.github/workflows/ci.yml`: build and tests on Linux and macOS, on every push (except `main`) and on every pull request. It is also called by the release workflow.
+- `.github/workflows/release.yml`: on every push to `main`, if the version in `Cargo.toml` has no tag yet, it runs the tests, builds `Chess.app` (zip) and the Linux package (tar.gz), and publishes the GitHub release `vX.Y.Z` with the notes of that version from `CHANGELOG.md`.
+- To release, use the `/release` skill (`.claude/skills/release/`) or `scripts/release.sh <major|minor|patch|X.Y.Z> [--dry-run]` from a clean `develop` in sync with origin. The script bumps the version, dates the changelog, runs the tests, merges `develop` into `main` and pushes both. Always confirm with the user before running it without `--dry-run`.
+- Keep `## [Unreleased]` in `CHANGELOG.md` up to date as changes land: it becomes the release notes.
+- macOS runner minutes count 10× in private repositories; keep the workflows lean.
 
 ## Platforms
 
@@ -73,6 +87,9 @@ A library (`src/lib.rs`) plus two binaries: the interface (`src/main.rs` + `src/
   - Use random openings (`--random-plies`) and alternate colors.
   - With fewer than ~16 games there is a lot of noise.
 - Engine-vs-itself games exaggerate differences.
+- `examples/search_ab.rs` keeps a frozen copy of the search before LMR (`examples/search_ab/old_alphabeta.rs`) to A/B search changes; `examples/budget_depth.rs` shows the depth each level reaches. LMR/history/PVS scored 66 % in 32 games at 0.5 s.
+- Level gradation needs **at least ~48 games per pair**: with 16 games a 2-vs-3 pair came out 50 % and with 48 it was 84 %.
+- **Puzzles:** after regenerating them with `make_puzzles`, run `verify_puzzles` (Stockfish) and remove the reported ones: a puzzle where another move also wins is unfair.
 - Discarded experiments (do not repeat them without a new idea):
   - **MCTS with lazy evaluation** (heuristic priors and only the leaf evaluated with quiescence): ~90× more iterations, but only 9–16 % against full expansion.
   - **MCTS root parallelization** (one tree per thread with noise in the priors): 25 % against a single thread.

@@ -32,6 +32,10 @@ pub enum MenuAction {
     ToggleLegalMoves,
     ToggleEvalBar,
     ToggleEngineArrow,
+    ReviewGame,
+    TogglePuzzles,
+    ToggleAnalysis,
+    ToggleSound,
 }
 
 impl MenuAction {
@@ -53,6 +57,10 @@ impl MenuAction {
             MenuAction::ToggleLegalMoves,
             MenuAction::ToggleEvalBar,
             MenuAction::ToggleEngineArrow,
+            MenuAction::ReviewGame,
+            MenuAction::TogglePuzzles,
+            MenuAction::ToggleAnalysis,
+            MenuAction::ToggleSound,
         ];
         all.extend(Language::ALL.map(MenuAction::Language));
         all.extend(BoardTheme::ALL.map(MenuAction::Theme));
@@ -79,6 +87,9 @@ pub struct MenuState {
     pub legal_moves: bool,
     pub eval_bar: bool,
     pub engine_arrow: bool,
+    pub analysis: bool,
+    pub sound: bool,
+    pub puzzles: bool,
 }
 
 impl MenuState {
@@ -90,6 +101,9 @@ impl MenuState {
             MenuAction::ToggleLegalMoves => self.legal_moves,
             MenuAction::ToggleEvalBar => self.eval_bar,
             MenuAction::ToggleEngineArrow => self.engine_arrow,
+            MenuAction::ToggleAnalysis => self.analysis,
+            MenuAction::ToggleSound => self.sound,
+            MenuAction::TogglePuzzles => self.puzzles,
             _ => false,
         }
     }
@@ -190,6 +204,9 @@ fn build(state: MenuState) -> (Menu, Vec<(MenuAction, CheckMenuItem)>) {
             &item(MenuAction::Undo, tr.menu_undo(), "CmdOrCtrl+Z"),
             &item(MenuAction::Hint, tr.menu_hint(), ""),
             &item(MenuAction::TogglePause, tr.menu_pause(), "CmdOrCtrl+P"),
+            &item(MenuAction::ReviewGame, tr.menu_review(), "CmdOrCtrl+R"),
+            &PredefinedMenuItem::separator(),
+            &check(MenuAction::TogglePuzzles, tr.menu_puzzles()),
             &PredefinedMenuItem::separator(),
             &item(MenuAction::Flip, tr.menu_flip(), ""),
             &PredefinedMenuItem::separator(),
@@ -220,6 +237,8 @@ fn build(state: MenuState) -> (Menu, Vec<(MenuAction, CheckMenuItem)>) {
             &check(MenuAction::ToggleLegalMoves, tr.show_legal_moves()),
             &check(MenuAction::ToggleEvalBar, tr.eval_bar()),
             &check(MenuAction::ToggleEngineArrow, tr.engine_arrow()),
+            &check(MenuAction::ToggleAnalysis, tr.live_analysis()),
+            &check(MenuAction::ToggleSound, tr.sounds()),
         ],
     )
     .expect("valid view menu");

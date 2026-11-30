@@ -6,6 +6,8 @@
 use chess_rs::PlayerKind;
 use chess_rs::game::GameStatus;
 use chess_rs::pgn::PgnError;
+use chess_rs::puzzle::Theme;
+use chess_rs::review::Judgement;
 use chess_rs::stockfish::StockfishError;
 use serde::{Deserialize, Serialize};
 use shakmaty::Color;
@@ -136,6 +138,31 @@ texts! {
     cancel: "Cancel", "Cancelar";
     time_draw: "Draw: out of time, but the opponent cannot mate", "Tablas: sin tiempo, pero el rival no puede dar mate";
     game_file_prefix: "game", "partida";
+    // game review
+    review_game: "📊  Review game", "📊  Analizar partida";
+    review_title: "Game review", "Análisis de la partida";
+    review_progress: "Reviewing", "Analizando";
+    accuracy: "Accuracy", "Precisión";
+    acpl: "ACPL", "PMC";
+    acpl_help: "Average centipawn loss", "Pérdida media en centipeones";
+    // live analysis
+    live_analysis: "Live analysis", "Análisis en vivo";
+    analysis_title: "Analysis", "Análisis";
+    analysis_waiting: "Paused while the engine thinks", "En pausa mientras piensa el motor";
+    analysis_starting: "Analysing…", "Analizando…";
+    // sounds and saved game
+    sounds: "Sounds", "Sonidos";
+    game_restored: "Previous game restored. Press Start to continue.", "Partida anterior restaurada. Pulsa Empezar para continuar.";
+    // puzzles
+    mode_play: "♟  Play", "♟  Jugar";
+    mode_puzzles: "🧩  Puzzles", "🧩  Problemas";
+    puzzle_correct: "Correct! Keep going.", "¡Correcto! Sigue.";
+    puzzle_wrong: "Not the best move. Try again.", "No es la mejor jugada. Inténtalo otra vez.";
+    puzzle_solved: "Solved!", "¡Resuelto!";
+    puzzle_revealed: "That was the solution.", "Esa era la solución.";
+    show_solution: "Show solution", "Ver solución";
+    next_puzzle: "Next  ▶", "Siguiente  ▶";
+    retry: "⟲  Retry", "⟲  Reintentar";
     // native macOS menu bar
     menu_game: "Game", "Partida";
     menu_view: "View", "Ver";
@@ -152,6 +179,8 @@ texts! {
     menu_flip: "Flip Board", "Girar el tablero";
     menu_theme: "Board Theme", "Tema del tablero";
     menu_comments: "Chess with MiniMax, MCTS and Stockfish engines", "Ajedrez con motores MiniMax, MCTS y Stockfish";
+    menu_review: "Review Game", "Analizar partida";
+    menu_puzzles: "Puzzles", "Problemas";
 }
 
 impl Tr {
@@ -308,6 +337,69 @@ impl Tr {
         match self.0 {
             Language::English => format!("Quit {}", self.app_title()),
             Language::Spanish => format!("Salir de {}", self.app_title()),
+        }
+    }
+
+    pub fn judgement(self, judgement: Judgement) -> &'static str {
+        match (self.0, judgement) {
+            (Language::English, Judgement::Inaccuracy) => "Inaccuracy",
+            (Language::Spanish, Judgement::Inaccuracy) => "Imprecisión",
+            (Language::English, Judgement::Mistake) => "Mistake",
+            (Language::Spanish, Judgement::Mistake) => "Error",
+            (Language::English, Judgement::Blunder) => "Blunder",
+            (Language::Spanish, Judgement::Blunder) => "Error grave",
+        }
+    }
+
+    /// Label shown on the position where a mistake was played.
+    pub fn played_here(self, played: &str, best: &str) -> String {
+        match self.0 {
+            Language::English => format!("Played here: {played} · Best: {best}"),
+            Language::Spanish => format!("Aquí se jugó {played} · Mejor: {best}"),
+        }
+    }
+
+    pub fn best_was(self, played: &str, best: &str) -> String {
+        match self.0 {
+            Language::English => format!("{played} · best was {best} (◀ to see it)"),
+            Language::Spanish => format!("{played} · mejor era {best} (◀ para verlo)"),
+        }
+    }
+
+    pub fn analysis_depth(self, depth: u32) -> String {
+        match self.0 {
+            Language::English => format!("depth {depth}"),
+            Language::Spanish => format!("profundidad {depth}"),
+        }
+    }
+
+    pub fn puzzle_theme(self, theme: Theme) -> String {
+        match (self.0, theme) {
+            (Language::English, Theme::Mate(n)) => format!("Mate in {n}"),
+            (Language::Spanish, Theme::Mate(n)) => format!("Mate en {n}"),
+            (Language::English, Theme::Material) => "Win material".into(),
+            (Language::Spanish, Theme::Material) => "Gana material".into(),
+        }
+    }
+
+    pub fn puzzle_number(self, number: usize, total: usize) -> String {
+        match self.0 {
+            Language::English => format!("Puzzle {number} of {total}"),
+            Language::Spanish => format!("Problema {number} de {total}"),
+        }
+    }
+
+    pub fn find_best_move(self, color: Color) -> String {
+        match self.0 {
+            Language::English => format!("{} to move: find the best move", self.side(color)),
+            Language::Spanish => format!("Juegan {}: encuentra la mejor jugada", self.side(color)),
+        }
+    }
+
+    pub fn puzzle_stats(self, solved: u32, failed: u32) -> String {
+        match self.0 {
+            Language::English => format!("Solved: {solved} · Failed: {failed}"),
+            Language::Spanish => format!("Resueltos: {solved} · Fallados: {failed}"),
         }
     }
 

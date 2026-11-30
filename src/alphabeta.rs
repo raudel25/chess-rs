@@ -102,6 +102,41 @@ fn from_tt(score: i32, ply: usize) -> i32 {
     }
 }
 
+/// Late move reductions only apply from this depth on…
+const LMR_MIN_DEPTH: i32 = 3;
+/// …and to moves after this many (0-based index in the move ordering).
+const LMR_FIRST_MOVE: usize = 3;
+/// History scores are capped so they stay below the killer moves in the ordering.
+const HISTORY_ORDER_CAP: i32 = 7_999;
+/// When a history entry passes this, the whole table is halved.
+const HISTORY_LIMIT: i32 = 1_000_000;
+
+/// Plies a late quiet move is reduced by: grows with the depth and the move's position in the
+/// ordering (logarithmic formula used by many engines).
+fn lmr_reduction(depth: i32, move_index: usize) -> i32 {
+    let r = 0.75 + (depth as f32).ln() * ((move_index + 1) as f32).ln() / 2.25;
+    (r as i32).clamp(0, depth - 2)
+}
+
+/// Maximum length of a principal variation rebuilt from the transposition table.
+const MAX_PV_LENGTH: usize = 12;
+
+/// One analysed line: the moves (principal variation) and its score for the side to move.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Line {
+    pub moves: Vec<Move>,
+    pub score: Score,
+}
+
+/// Result of a multi-line analysis at a completed depth.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Analysis {
+    pub depth: u32,
+    /// Best line first.
+    pub lines: Vec<Line>,
+    pub nodes: u64,
+}
+
 /// Static evaluation function: centipawns from the side to move's point of view.
 pub type EvalFn = fn(&Chess) -> i32;
 
@@ -109,6 +144,8 @@ pub struct AlphaBeta {
     evaluate: EvalFn,
     tt: HashMap<u64, TtEntry>,
     killers: [[Option<Move>; 2]; MAX_PLY],
+    /// History heuristic: how often each quiet move caused a cutoff, by [color][from][to].
+    history: Box<[[[i32; 64]; 64]; 2]>,
     nodes: u64,
     deadline: Option<Instant>,
     stopped: bool,
@@ -132,6 +169,7 @@ impl AlphaBeta {
             evaluate: evaluate_static,
             tt: HashMap::new(),
             killers: [[None; 2]; MAX_PLY],
+            history: Box::new([[[0; 64]; 64]; 2]),
             nodes: 0,
             deadline: None,
             stopped: false,
@@ -164,6 +202,7 @@ impl AlphaBeta {
         self.stopped = false;
         self.nodes = 0;
         self.killers = [[None; 2]; MAX_PLY];
+        self.age_history();
         self.path = history.to_vec();
         if self.tt.len() > TT_MAX_ENTRIES {
             self.tt.clear();
@@ -310,11 +349,33 @@ impl AlphaBeta {
         let alpha_orig = alpha;
         let mut best_score = -INF;
         let mut best_move = None;
-        for m in moves {
+        let killers = self.killers[ply];
+        for (i, m) in moves.into_iter().enumerate() {
             let mut child = pos.clone();
             child.play_unchecked(m);
             self.path.push(h);
-            let score = -self.negamax(&child, depth - 1, -beta, -alpha, ply + 1, stop);
+            let score = if i == 0 {
+                -self.negamax(&child, depth - 1, -beta, -alpha, ply + 1, stop)
+            } else {
+                // late quiet moves are searched less deeply: with a good ordering they are rarely best
+                let quiet = !m.is_capture() && m.promotion().is_none();
+                let reduce = depth >= LMR_MIN_DEPTH
+                    && i >= LMR_FIRST_MOVE
+                    && quiet
+                    && !in_check
+                    && !child.is_check()
+                    && !killers.contains(&Some(m));
+                let r = if reduce { lmr_reduction(depth, i) } else { 0 };
+                // principal variation search: a null window only checks the move is not better
+                let mut s = -self.negamax(&child, depth - 1 - r, -alpha - 1, -alpha, ply + 1, stop);
+                if s > alpha && r > 0 {
+                    s = -self.negamax(&child, depth - 1, -alpha - 1, -alpha, ply + 1, stop);
+                }
+                if s > alpha && s < beta {
+                    s = -self.negamax(&child, depth - 1, -beta, -alpha, ply + 1, stop);
+                }
+                s
+            };
             self.path.pop();
             if self.stopped {
                 return 0;
@@ -331,6 +392,7 @@ impl AlphaBeta {
                         killers[1] = killers[0];
                         killers[0] = Some(m);
                     }
+                    self.reward_history(pos.turn(), m, depth);
                 }
                 break;
             }
@@ -443,6 +505,118 @@ impl AlphaBeta {
         Some(scores)
     }
 
+    /// Multi-line analysis (multi-PV) with iterative deepening: at each depth it finds the best
+    /// move, then the best one excluding it, and so on up to `lines`. `report` is called after
+    /// every completed depth; the last complete analysis is returned.
+    pub fn analyze(
+        &mut self,
+        pos: &Chess,
+        history: &[u64],
+        lines: usize,
+        limit: Duration,
+        stop: &AtomicBool,
+        report: &mut dyn FnMut(&Analysis),
+    ) -> Option<Analysis> {
+        let legal = pos.legal_moves();
+        if legal.is_empty() || lines == 0 {
+            return None;
+        }
+        let lines = lines.min(legal.len());
+        self.deadline = Some(Instant::now() + limit);
+        self.stopped = false;
+        self.nodes = 0;
+        self.max_nodes = u64::MAX;
+        self.killers = [[None; 2]; MAX_PLY];
+        self.age_history();
+        self.path = history.to_vec();
+        if self.tt.len() > TT_MAX_ENTRIES {
+            self.tt.clear();
+        }
+
+        let mut last = None;
+        // best moves of the previous depth, tried first at the next one
+        let mut previous: Vec<Move> = Vec::new();
+        for depth in 1..MAX_PLY as i32 {
+            let mut found: Vec<(Move, i32)> = Vec::new();
+            for k in 0..lines {
+                let excluded: Vec<Move> = found.iter().map(|&(m, _)| m).collect();
+                let Some(result) = self.root_excluding(pos, depth, &excluded, previous.get(k).copied(), stop) else {
+                    return last;
+                };
+                found.push(result);
+            }
+            // each line is searched separately, and with reductions a later line can come out
+            // slightly better than an earlier one: show them best first
+            found.sort_by_key(|&(_, score)| std::cmp::Reverse(score));
+            previous = found.iter().map(|&(m, _)| m).collect();
+            let analysis = Analysis {
+                depth: depth as u32,
+                lines: found
+                    .iter()
+                    .map(|&(m, score)| {
+                        let mut child = pos.clone();
+                        child.play_unchecked(m);
+                        let mut moves = vec![m];
+                        moves.extend(self.pv_from_tt(&child, MAX_PV_LENGTH - 1));
+                        Line { moves, score: Score::from_internal(score) }
+                    })
+                    .collect(),
+                nodes: self.nodes,
+            };
+            report(&analysis);
+            let mate_found = found.first().is_some_and(|&(_, s)| s.abs() >= MATE_THRESHOLD);
+            last = Some(analysis);
+            if mate_found && lines == 1 {
+                break;
+            }
+        }
+        last
+    }
+
+    /// Best move at the root ignoring `excluded`, with a full window. `None` if time ran out.
+    fn root_excluding(&mut self, pos: &Chess, depth: i32, excluded: &[Move], first: Option<Move>, stop: &AtomicBool) -> Option<(Move, i32)> {
+        let mut moves: Vec<Move> = self.ordered_moves(pos, first, 0).into_iter().filter(|m| !excluded.contains(m)).collect();
+        if let Some(i) = first.and_then(|f| moves.iter().position(|m| *m == f)) {
+            moves[..=i].rotate_right(1);
+        }
+        let h = hash(pos);
+        let mut best: Option<(Move, i32)> = None;
+        for m in moves {
+            let alpha = best.map_or(-INF, |(_, s)| s);
+            let mut child = pos.clone();
+            child.play_unchecked(m);
+            self.path.push(h);
+            let score = -self.negamax(&child, depth - 1, -INF, -alpha, 1, stop);
+            self.path.pop();
+            if self.stopped {
+                return None;
+            }
+            if best.is_none_or(|(_, s)| score > s) {
+                best = Some((m, score));
+            }
+        }
+        best
+    }
+
+    /// Principal variation from `pos`, following the best moves stored in the transposition table.
+    pub fn pv_from_tt(&self, pos: &Chess, max_len: usize) -> Vec<Move> {
+        let mut pv = Vec::new();
+        let mut pos = pos.clone();
+        let mut seen = vec![hash(&pos)];
+        while pv.len() < max_len {
+            let Some(m) = self.tt.get(&hash(&pos)).and_then(|e| e.best).filter(|&m| pos.is_legal(m)) else { break };
+            pos.play_unchecked(m);
+            let h = hash(&pos);
+            // a repetition would loop forever
+            if seen.contains(&h) {
+                break;
+            }
+            seen.push(h);
+            pv.push(m);
+        }
+        pv
+    }
+
     /// Quiescence search evaluation with no time limit (used by MCTS).
     /// Returns centipawns from the side to move's point of view.
     pub fn quiescence_eval(&mut self, pos: &Chess) -> i32 {
@@ -456,8 +630,30 @@ impl AlphaBeta {
         self.nodes
     }
 
+    /// A quiet move caused a cutoff: it will be tried earlier in similar positions.
+    fn reward_history(&mut self, color: shakmaty::Color, m: Move, depth: i32) {
+        let Some(from) = m.from() else { return };
+        let entry = &mut self.history[color as usize][from.to_usize()][m.to().to_usize()];
+        *entry += depth * depth;
+        if *entry > HISTORY_LIMIT {
+            self.age_history();
+        }
+    }
+
+    /// Halves the history so recent cutoffs weigh more than old ones.
+    fn age_history(&mut self) {
+        for value in self.history.iter_mut().flatten().flatten() {
+            *value /= 2;
+        }
+    }
+
+    fn history_score(&self, color: shakmaty::Color, m: &Move) -> i32 {
+        m.from().map_or(0, |from| self.history[color as usize][from.to_usize()][m.to().to_usize()])
+    }
+
     fn ordered_moves(&self, pos: &Chess, tt_move: Option<Move>, ply: usize) -> shakmaty::MoveList {
         let killers = self.killers.get(ply).copied().unwrap_or([None; 2]);
+        let color = pos.turn();
         let mut moves = pos.legal_moves();
         moves.sort_by_cached_key(|m| {
             let score = if Some(*m) == tt_move {
@@ -469,7 +665,8 @@ impl AlphaBeta {
             } else if killers.contains(&Some(*m)) {
                 8_000
             } else {
-                0
+                // the rest of the quiet moves, by how often they caused cutoffs
+                self.history_score(color, m).min(HISTORY_ORDER_CAP)
             };
             -score
         });
