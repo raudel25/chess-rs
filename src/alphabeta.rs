@@ -101,7 +101,11 @@ fn from_tt(score: i32, ply: usize) -> i32 {
     }
 }
 
+/// Funcion de evaluacion estatica: centipeones desde la perspectiva del jugador que mueve.
+pub type EvalFn = fn(&Chess) -> i32;
+
 pub struct AlphaBeta {
+    evaluate: EvalFn,
     tt: HashMap<u64, TtEntry>,
     killers: [[Option<Move>; 2]; MAX_PLY],
     nodes: u64,
@@ -120,6 +124,7 @@ impl Default for AlphaBeta {
 impl AlphaBeta {
     pub fn new() -> AlphaBeta {
         AlphaBeta {
+            evaluate: evaluate_static,
             tt: HashMap::new(),
             killers: [[None; 2]; MAX_PLY],
             nodes: 0,
@@ -127,6 +132,12 @@ impl AlphaBeta {
             stopped: false,
             path: Vec::new(),
         }
+    }
+
+    /// Cambia la funcion de evaluacion (para comparar evaluaciones entre si).
+    pub fn with_eval(mut self, evaluate: EvalFn) -> AlphaBeta {
+        self.evaluate = evaluate;
+        self
     }
 
     /// Busqueda con iterative deepening hasta agotar el tiempo.
@@ -345,7 +356,7 @@ impl AlphaBeta {
                 return -MATE_SCORE + ply as i32;
             }
             if qdepth >= MAX_QUIESCENCE_DEPTH {
-                return evaluate_static(pos);
+                return (self.evaluate)(pos);
             }
             let mut best = -INF;
             for m in moves {
@@ -361,7 +372,7 @@ impl AlphaBeta {
             return best;
         }
 
-        let stand_pat = evaluate_static(pos);
+        let stand_pat = (self.evaluate)(pos);
         if stand_pat >= beta || qdepth >= MAX_QUIESCENCE_DEPTH {
             return stand_pat;
         }
@@ -429,6 +440,10 @@ impl MiniMaxEngine {
     pub fn new() -> MiniMaxEngine {
         MiniMaxEngine { search: AlphaBeta::new() }
     }
+
+    pub fn with_eval(evaluate: EvalFn) -> MiniMaxEngine {
+        MiniMaxEngine { search: AlphaBeta::new().with_eval(evaluate) }
+    }
 }
 
 impl Default for MiniMaxEngine {
@@ -453,6 +468,6 @@ impl Engine for MiniMaxEngine {
     }
 
     fn reset(&mut self) {
-        self.search = AlphaBeta::new();
+        self.search = AlphaBeta::new().with_eval(self.search.evaluate);
     }
 }

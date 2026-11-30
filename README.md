@@ -13,6 +13,16 @@ Ajedrez en Rust con interfaz gráfica ([egui](https://github.com/emilk/egui)) y 
 
 Es el port a Rust de [Chess](https://github.com/raudel25/Chess) (Python + pygame).
 
+### Evaluación
+
+Todos los motores propios usan la misma evaluación estática (`src/eval.rs`):
+
+- Tablas [PeSTO](https://www.chessprogramming.org/PeSTO%27s_Evaluation_Function) de medio juego y final, mezcladas según el material que queda.
+- Estructura de peones: peones pasados (según su fila), doblados y aislados.
+- Pareja de alfiles y torres en columnas abiertas o semiabiertas.
+
+Contra la evaluación clásica anterior (material + una tabla por pieza) gana un 83 % de las partidas con el mismo motor: `cargo run --release --example eval_ab -- 32 0.5`.
+
 ## Uso
 
 ```sh
