@@ -27,16 +27,20 @@ impl GameStatus {
         }
     }
 
-    pub fn description(self) -> &'static str {
-        match self {
-            GameStatus::Ongoing => "En juego",
-            GameStatus::Checkmate { winner: Color::White } => "Jaque mate: ganan las blancas",
-            GameStatus::Checkmate { winner: Color::Black } => "Jaque mate: ganan las negras",
-            GameStatus::Stalemate => "Tablas por ahogado",
-            GameStatus::InsufficientMaterial => "Tablas por material insuficiente",
-            GameStatus::FiftyMoves => "Tablas por la regla de 50 jugadas",
-            GameStatus::Repetition => "Tablas por triple repeticion",
-        }
+}
+
+/// English description, for logs and the command line. The interface translates the status itself.
+impl std::fmt::Display for GameStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            GameStatus::Ongoing => "in progress",
+            GameStatus::Checkmate { winner: Color::White } => "checkmate, White wins",
+            GameStatus::Checkmate { winner: Color::Black } => "checkmate, Black wins",
+            GameStatus::Stalemate => "draw by stalemate",
+            GameStatus::InsufficientMaterial => "draw by insufficient material",
+            GameStatus::FiftyMoves => "draw by the 50-move rule",
+            GameStatus::Repetition => "draw by threefold repetition",
+        })
     }
 }
 

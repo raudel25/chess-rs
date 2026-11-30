@@ -33,6 +33,17 @@ Biblioteca (`src/lib.rs`) más dos binarios: la interfaz (`src/main.rs` + `src/u
 - `pgn.rs`: lectura tolerante de PGN (comentarios, variantes, NAGs, enroque con ceros) y FEN; escritura de PGN.
 - `ui/app.rs`: fases `Setup`/`Playing`, motores en hilos, reloj, pistas (motor propio a fuerza completa), PGN/FEN y configuración persistente (`Settings` con `#[serde(default)]`).
 - `ui/board.rs`: dibujo del tablero e interacción (clic o arrastre, coronación, enroque, flechas, animaciones).
+- `ui/i18n.rs`: traducciones de la interfaz (inglés y español). Ver *i18n* más abajo.
+
+## i18n
+
+- La biblioteca no produce textos para el usuario: devuelve datos (`GameStatus`, `PlayerKind`) y errores tipados (`PgnError`, `StockfishError`). Su `Display` en inglés es solo para logs y la línea de comandos.
+- La interfaz traduce con `Tr` (`ui/i18n.rs`): `self.settings.tr()`.
+  - Los textos fijos se añaden a la macro `texts!` con el inglés y el español juntos, así que no puede faltar ninguna de las dos.
+  - Los textos con parámetros, o que dependen de un enum, son métodos de `Tr`.
+- Para añadir un idioma: una variante en `Language`, su columna en `texts!` y sus ramas en los métodos. El compilador señala todo lo que falta.
+- Idioma por defecto: el del sistema (`LC_ALL`/`LC_MESSAGES`/`LANG` y, en macOS, `AppleLanguages`), salvo que haya una configuración guardada de antes de la i18n, que mantiene el español.
+- El binario `match`, los ejemplos y los mensajes de los tests están en inglés.
 
 ## Convenciones
 

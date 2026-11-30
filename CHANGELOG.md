@@ -5,6 +5,8 @@ Cambios notables del proyecto. Formato basado en [Keep a Changelog](https://keep
 ## [Sin publicar]
 
 ### Añadido
+- **Interfaz en inglés y español** (⚙ Opciones → Idioma). Por defecto, el idioma del sistema; una configuración guardada de una versión anterior se mantiene en español.
+- Errores tipados `PgnError` y `StockfishError` en la biblioteca, para que la interfaz los traduzca.
 - **Preparación de la partida:** al abrir o al pulsar *Nueva*, la partida espera en la posición inicial hasta pulsar **▶ Empezar**, para poder configurarlo todo antes de que mueva un motor.
 - **Niveles 1–10** para MiniMax, MCTS y Stockfish:
   - **MiniMax:** presupuesto de nodos (~1,7× por nivel) y errores "humanos" en los niveles bajos. Cada nivel le gana al anterior un 70–80 % en partidas del motor contra sí mismo.
@@ -19,6 +21,9 @@ Cambios notables del proyecto. Formato basado en [Keep a Changelog](https://keep
 - `CLAUDE.md` y este `CHANGELOG.md`.
 
 ### Cambiado
+- Comentarios, documentación del código y mensajes internos en inglés.
+- La biblioteca ya no contiene textos en español: `GameStatus` y `PlayerKind` se muestran en inglés con `Display` (para logs y la línea de comandos), y la interfaz los traduce.
+- El binario `match`, los ejemplos y los mensajes de los tests están en inglés.
 - El nivel de Stockfish usa el mismo selector 1–10 que los demás motores, en lugar de un deslizador propio de 0–20.
 - `match`: `--white-level` y `--black-level` sustituyen a `--skill`.
 - Los menús ⚙ Opciones y 📄 Partida ocupan su propia fila.

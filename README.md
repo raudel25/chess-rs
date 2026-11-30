@@ -38,7 +38,8 @@ cargo run --release
 - **Pistas:** el botón 💡 (o `H`) dibuja una flecha con la mejor jugada. Opcionalmente, una flecha azul muestra la jugada que está pensando el motor (⚙ Opciones).
 - **Partida (📄):** copiar la FEN de la posición, copiar o guardar la partida en PGN (en `~/Documents/chess-rs/`) y cargar una FEN o un PGN pegado.
 - **Lista de jugadas:** haz clic en una jugada para revisar esa posición.
-- **Opciones (⚙):** tema del tablero, coordenadas, jugadas legales, barra de evaluación y flecha del motor.
+- **Opciones (⚙):** idioma (español o inglés), tema del tablero, coordenadas, jugadas legales, barra de evaluación y flecha del motor.
+- **Idioma:** la interfaz está en español e inglés. La primera vez usa el idioma del sistema; si ya tenías una configuración guardada de una versión anterior, se mantiene en español.
 - **Atajos:** `←`/`→` navegar, `↑`/`↓` inicio/final, `F` girar, `H` pista, `Ctrl+Z` deshacer, `Ctrl+N` nueva partida.
 
 Los motores piensan en otro hilo, así que la ventana nunca se congela. La configuración se guarda entre sesiones.
@@ -79,7 +80,7 @@ Posiciones tácticas (mate en 1 con cada color, mate en 2 con sacrificio de dama
 | `src/mcts.rs` | Monte Carlo Tree Search y sus niveles |
 | `src/players.rs`, `src/stockfish.rs` | Aleatorio, voraz y Stockfish por UCI |
 | `src/game.rs`, `src/pgn.rs` | Estado de la partida, fin de partida y PGN/FEN |
-| `src/ui/` | Interfaz: aplicación, tablero e imágenes de las piezas |
+| `src/ui/` | Interfaz: aplicación, tablero, traducciones (`i18n.rs`) e imágenes de las piezas |
 | `src/bin/match.rs` | Partidas sin interfaz |
 | `examples/eval_ab.rs` | Comparación de la evaluación actual con la clásica |
 

@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use shakmaty::{Color, Move, Piece, Position, Role};
 
 use super::board::{self, BoardOptions, BoardState, BoardTheme};
+use super::i18n::{Language, Tr};
 
 /// Minimum pause before an engine moves when playing against a human.
 const MIN_ENGINE_DELAY: Duration = Duration::from_millis(350);
@@ -63,6 +64,8 @@ struct Settings {
     show_legal_moves: bool,
     show_eval_bar: bool,
     show_engine_arrow: bool,
+    /// Interface language (`None` until detected from the system).
+    language: Option<Language>,
 }
 
 impl Default for Settings {
@@ -84,6 +87,7 @@ impl Default for Settings {
             show_legal_moves: true,
             show_eval_bar: true,
             show_engine_arrow: false,
+            language: None,
         }
     }
 }
@@ -111,10 +115,14 @@ impl Settings {
         }
     }
 
+    fn tr(&self) -> Tr {
+        Tr(self.language.unwrap_or(Language::English))
+    }
+
     /// Player name for display and for the PGN.
     fn player_name(&self, color: Color) -> String {
-        let kind = self.player(color);
-        if kind.has_levels() { format!("{kind} (nivel {})", self.level(color)) } else { kind.to_string() }
+        let (kind, tr) = (self.player(color), self.tr());
+        if kind.has_levels() { tr.player_with_level(kind, self.level(color)) } else { tr.player_kind(kind).to_string() }
     }
 
     fn clock_base(&self) -> Duration {
@@ -150,11 +158,11 @@ impl Ending {
         }
     }
 
-    fn description(self) -> String {
+    fn description(self, tr: Tr) -> String {
         match self {
-            Ending::Rules(status) => status.description().to_string(),
-            Ending::Time { loser, draw: false } => format!("Las {} se quedaron sin tiempo", color_name(loser).to_lowercase()),
-            Ending::Time { .. } => "Tablas: sin tiempo, pero el rival no puede dar mate".to_string(),
+            Ending::Rules(status) => tr.status(status),
+            Ending::Time { loser, draw: false } => tr.out_of_time(loser),
+            Ending::Time { .. } => tr.time_draw().to_string(),
         }
     }
 
@@ -239,10 +247,6 @@ pub struct ChessApp {
 
 fn index(color: Color) -> usize {
     color.fold_wb(0, 1)
-}
-
-fn color_name(color: Color) -> &'static str {
-    color.fold_wb("Blancas", "Negras")
 }
 
 fn format_score(score: Score) -> String {
@@ -333,7 +337,11 @@ impl ChessApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> ChessApp {
         egui_extras::install_image_loaders(&cc.egui_ctx);
         setup_style(&cc.egui_ctx);
-        let settings: Settings = cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY)).unwrap_or_default();
+        let saved: Option<Settings> = cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY));
+        // configuration saved before there were languages: the interface was in Spanish, keep it
+        let previous_default = if saved.is_some() { Language::Spanish } else { Language::detect() };
+        let mut settings = saved.unwrap_or_default();
+        settings.language.get_or_insert(previous_default);
         let clock = Clock::new(settings.clock_base(), 0);
         let mut app = ChessApp {
             settings,
@@ -381,7 +389,7 @@ impl ChessApp {
         self.engines[index(color)] = match kind.create_engine(level) {
             Ok(engine) => engine.map(|e| Arc::new(Mutex::new(e))),
             Err(e) => {
-                self.error = Some(format!("{kind}: {e}"));
+                self.error = Some(self.settings.tr().engine_error(&e));
                 *self.settings.player_mut(color) = PlayerKind::Human;
                 None
             }
@@ -572,7 +580,7 @@ impl ChessApp {
                 Some(m) if ply == self.game.ply() => self.play_move(m, true),
                 Some(_) => {}
                 None => {
-                    self.error = Some(format!("{} no devolvio ninguna jugada", self.settings.player(color)));
+                    self.error = Some(self.settings.tr().engine_no_move(&self.settings.player_name(color)));
                     self.paused = true;
                 }
             }
@@ -612,11 +620,12 @@ impl ChessApp {
     fn save_pgn(&mut self) {
         let dir = games_dir();
         let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        let name = format!("partida-{}-{:02}{:02}{:02}.pgn", pgn::today().replace('.', "-"), secs / 3600 % 24, secs / 60 % 60, secs % 60);
+        let prefix = self.settings.tr().game_file_prefix();
+        let name = format!("{prefix}-{}-{:02}{:02}{:02}.pgn", pgn::today().replace('.', "-"), secs / 3600 % 24, secs / 60 % 60, secs % 60);
         let path = dir.join(name);
         match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, self.pgn_text())) {
-            Ok(()) => self.notice = Some(format!("Partida guardada en {}", path.display())),
-            Err(e) => self.error = Some(format!("No se pudo guardar el PGN: {e}")),
+            Ok(()) => self.notice = Some(self.settings.tr().saved_to(&path.display().to_string())),
+            Err(e) => self.error = Some(self.settings.tr().save_failed(&e.to_string())),
         }
     }
 
@@ -670,7 +679,7 @@ impl ChessApp {
         ui.horizontal(|ui| {
             board::piece_icon(ui, Piece { color: Color::White, role: Role::Knight }, ui.cursor().min + vec2(14.0, 14.0), 30.0);
             ui.add_space(34.0);
-            ui.label(RichText::new("Ajedrez").size(24.0).strong().color(Color32::WHITE));
+            ui.label(RichText::new(self.settings.tr().app_title()).size(24.0).strong().color(Color32::WHITE));
         });
         ui.add_space(8.0);
 
@@ -686,29 +695,30 @@ impl ChessApp {
     }
 
     fn status_card(&mut self, ui: &mut Ui) {
+        let tr = self.settings.tr();
         card(ui, |ui| {
             if let Some(ending) = self.ending() {
                 let color = if ending.winner().is_some() { ACCENT } else { Color32::from_rgb(150, 200, 255) };
-                ui.label(RichText::new(ending.description()).size(17.0).strong().color(color));
+                ui.label(RichText::new(ending.description(tr)).size(17.0).strong().color(color));
             } else if self.phase == Phase::Setup {
-                ui.label(RichText::new("Preparando la partida").size(16.0).strong());
-                ui.label(RichText::new("Elige jugadores, niveles y tiempo, y pulsa Empezar.").color(MUTED));
+                ui.label(RichText::new(tr.setup_title()).size(16.0).strong());
+                ui.label(RichText::new(tr.setup_help()).color(MUTED));
             } else {
                 let turn = self.game.current().turn();
                 ui.horizontal(|ui| {
                     let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), egui::Sense::hover());
                     ui.painter().circle(rect.center(), 6.5, turn.fold_wb(Color32::WHITE, Color32::BLACK), Stroke::new(1.5, MUTED));
-                    let check = if self.game.current().is_check() { " · ¡Jaque!" } else { "" };
-                    ui.label(RichText::new(format!("Juegan las {}{check}", color_name(turn).to_lowercase())).size(16.0).strong());
+                    let check = if self.game.current().is_check() { tr.check_suffix() } else { "" };
+                    ui.label(RichText::new(format!("{}{check}", tr.to_move(turn))).size(16.0).strong());
                 });
                 if let Some(job) = &self.job {
                     ui.horizontal(|ui| {
                         ui.add(egui::Spinner::new().size(14.0).color(ACCENT));
                         let name = self.settings.player_name(job.color);
-                        ui.label(RichText::new(format!("{name} pensando… {:.1}s", job.started.elapsed().as_secs_f32())).color(MUTED));
+                        ui.label(RichText::new(tr.thinking(&name, job.started.elapsed().as_secs_f32())).color(MUTED));
                     });
                 } else if self.paused {
-                    ui.label(RichText::new("En pausa").color(MUTED));
+                    ui.label(RichText::new(tr.paused()).color(MUTED));
                 }
             }
             if let Some(err) = &self.error {
@@ -723,8 +733,9 @@ impl ChessApp {
     }
 
     fn players_card(&mut self, ui: &mut Ui) {
+        let tr = self.settings.tr();
         card(ui, |ui| {
-            section_title(ui, "Jugadores");
+            section_title(ui, tr.players());
             ui.add_space(4.0);
             let mut changed = None;
             egui::Grid::new("players").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
@@ -732,15 +743,15 @@ impl ChessApp {
                     ui.horizontal(|ui| {
                         let (rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::hover());
                         board::piece_icon(ui, Piece { color, role: Role::King }, rect.center(), 24.0);
-                        ui.label(color_name(color));
+                        ui.label(tr.color(color));
                     });
                     let mut kind = self.settings.player(color);
                     egui::ComboBox::from_id_salt(("player", index(color)))
                         .width(170.0)
-                        .selected_text(kind.to_string())
+                        .selected_text(tr.player_kind(kind))
                         .show_ui(ui, |ui| {
                             for k in PlayerKind::ALL {
-                                ui.selectable_value(&mut kind, k, k.to_string());
+                                ui.selectable_value(&mut kind, k, tr.player_kind(k));
                             }
                         });
                     if kind != self.settings.player(color) {
@@ -750,9 +761,8 @@ impl ChessApp {
                     ui.end_row();
 
                     if kind.has_levels() {
-                        ui.label(RichText::new("   Nivel").color(MUTED));
-                        ui.add(egui::Slider::new(self.settings.level_mut(color), 1..=MAX_LEVEL))
-                            .on_hover_text("1 = principiante, 10 = fuerza completa. Se aplica en la siguiente jugada del motor.");
+                        ui.label(RichText::new(format!("   {}", tr.level())).color(MUTED));
+                        ui.add(egui::Slider::new(self.settings.level_mut(color), 1..=MAX_LEVEL)).on_hover_text(tr.level_help());
                         ui.end_row();
                     }
                 }
@@ -768,20 +778,21 @@ impl ChessApp {
     }
 
     fn time_card(&mut self, ui: &mut Ui) {
+        let tr = self.settings.tr();
         card(ui, |ui| {
-            section_title(ui, "Tiempo");
+            section_title(ui, tr.time());
             ui.add_space(2.0);
             // the time control is chosen while setting up the game
             let setup = self.phase == Phase::Setup;
             ui.add_enabled_ui(setup, |ui| {
                 ui.horizontal(|ui| {
-                    ui.radio_value(&mut self.settings.time_mode, TimeMode::PerMove, "Por jugada");
-                    ui.radio_value(&mut self.settings.time_mode, TimeMode::Clock, "Reloj");
+                    ui.radio_value(&mut self.settings.time_mode, TimeMode::PerMove, tr.per_move());
+                    ui.radio_value(&mut self.settings.time_mode, TimeMode::Clock, tr.clock());
                 });
             });
             match self.settings.time_mode {
                 TimeMode::PerMove => {
-                    ui.add(egui::Slider::new(&mut self.settings.time_per_move, 0.1..=10.0).logarithmic(true).suffix(" s por jugada").max_decimals(1));
+                    ui.add(egui::Slider::new(&mut self.settings.time_per_move, 0.1..=10.0).logarithmic(true).suffix(tr.seconds_per_move_suffix()).max_decimals(1));
                 }
                 TimeMode::Clock => {
                     ui.add_enabled_ui(setup, |ui| {
@@ -793,15 +804,15 @@ impl ChessApp {
                                 }
                             }
                         });
-                        ui.add(egui::Slider::new(&mut self.settings.clock_minutes, 0.5..=60.0).logarithmic(true).suffix(" min").max_decimals(1));
-                        ui.add(egui::Slider::new(&mut self.settings.clock_increment, 0.0..=30.0).suffix(" s de incremento").max_decimals(0));
+                        ui.add(egui::Slider::new(&mut self.settings.clock_minutes, 0.5..=60.0).logarithmic(true).suffix(tr.minutes_suffix()).max_decimals(1));
+                        ui.add(egui::Slider::new(&mut self.settings.clock_increment, 0.0..=30.0).suffix(tr.increment_suffix()).max_decimals(0));
                     });
                     // this only affects engines and can be changed mid-game
                     if Color::ALL.iter().any(|&c| self.settings.player(c) != PlayerKind::Human) {
                         ui.add_space(2.0);
-                        ui.label(RichText::new("Máximo del motor por jugada").color(MUTED));
-                        ui.add(egui::Slider::new(&mut self.settings.clock_max_move, 0.2..=120.0).logarithmic(true).suffix(" s").max_decimals(1))
-                            .on_hover_text("El motor reparte su reloj, pero nunca piensa más que esto en una jugada. Se aplica desde su siguiente jugada.");
+                        ui.label(RichText::new(tr.engine_max_move()).color(MUTED));
+                        ui.add(egui::Slider::new(&mut self.settings.clock_max_move, 0.2..=120.0).logarithmic(true).suffix(tr.seconds_suffix()).max_decimals(1))
+                            .on_hover_text(tr.engine_max_move_help());
                     }
                     if setup {
                         self.clock = Clock::new(self.settings.clock_base(), self.game.ply());
@@ -811,21 +822,22 @@ impl ChessApp {
             // engines only: a pause between moves so the game can be followed
             if self.human_count() == 0 {
                 ui.add_space(2.0);
-                ui.label(RichText::new("Pausa entre jugadas").color(MUTED));
-                ui.add(egui::Slider::new(&mut self.settings.engine_delay, 0.0..=5.0).suffix(" s").max_decimals(1))
-                    .on_hover_text("Tiempo mínimo entre una jugada y la siguiente para poder seguir la partida. No cuenta en el reloj.");
+                ui.label(RichText::new(tr.pause_between_moves()).color(MUTED));
+                ui.add(egui::Slider::new(&mut self.settings.engine_delay, 0.0..=5.0).suffix(tr.seconds_suffix()).max_decimals(1))
+                    .on_hover_text(tr.pause_between_moves_help());
             }
         });
     }
 
     fn controls(&mut self, ui: &mut Ui) {
+        let tr = self.settings.tr();
         let width = (ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 3.0;
         let button = |text: &str| egui::Button::new(RichText::new(text).size(14.0)).min_size(vec2(width, 34.0));
         let full_width = ui.available_width();
         let full = |text: &str| egui::Button::new(RichText::new(text).size(14.0)).min_size(vec2(full_width, 32.0));
 
         if self.phase == Phase::Setup {
-            let start = egui::Button::new(RichText::new("▶  Empezar").size(16.0).strong().color(Color32::BLACK))
+            let start = egui::Button::new(RichText::new(tr.start()).size(16.0).strong().color(Color32::BLACK))
                 .fill(ACCENT)
                 .min_size(vec2(ui.available_width(), 38.0));
             if ui.add(start).clicked() {
@@ -833,14 +845,14 @@ impl ChessApp {
             }
         }
         ui.horizontal(|ui| {
-            if ui.add(button("⟲  Nueva")).on_hover_text("Nueva partida (Ctrl+N)").clicked() {
+            if ui.add(button(tr.new())).on_hover_text(tr.new_help()).clicked() {
                 self.new_game();
             }
             let can_undo = self.game.ply() > 0;
-            if ui.add_enabled(can_undo, button("↶  Deshacer")).on_hover_text("Deshacer (Ctrl+Z)").clicked() {
+            if ui.add_enabled(can_undo, button(tr.undo())).on_hover_text(tr.undo_help()).clicked() {
                 self.undo();
             }
-            if ui.add(button("⇅  Girar")).on_hover_text("Girar el tablero (F)").clicked() {
+            if ui.add(button(tr.flip())).on_hover_text(tr.flip_help()).clicked() {
                 self.settings.flipped = !self.settings.flipped;
             }
         });
@@ -848,13 +860,13 @@ impl ChessApp {
         if self.phase == Phase::Playing && self.ending().is_none() {
             if self.human_to_move() && self.view_ply.is_none() {
                 let thinking = self.hint_job.is_some();
-                let text = if thinking { "💡  Buscando pista…" } else { "💡  Pista" };
-                if ui.add_enabled(!thinking, full(text)).on_hover_text("Muestra la mejor jugada con una flecha (H)").clicked() {
+                let text = if thinking { tr.hint_busy() } else { tr.hint() };
+                if ui.add_enabled(!thinking, full(text)).on_hover_text(tr.hint_help()).clicked() {
                     self.request_hint(ui.ctx());
                 }
             }
             if self.engines.iter().any(Option::is_some) || self.settings.time_mode == TimeMode::Clock {
-                let text = if self.paused { "▶  Reanudar" } else { "⏸  Pausar" };
+                let text = if self.paused { tr.resume() } else { tr.pause() };
                 if ui.add(full(text)).clicked() {
                     self.paused = !self.paused;
                     if self.paused {
@@ -866,9 +878,10 @@ impl ChessApp {
     }
 
     fn moves_card(&mut self, ui: &mut Ui) {
+        let tr = self.settings.tr();
         card(ui, |ui| {
             ui.horizontal(|ui| {
-                section_title(ui, "Jugadas");
+                section_title(ui, tr.moves());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let ply = self.game.ply();
                     let current = self.view_ply.unwrap_or(ply);
@@ -897,7 +910,7 @@ impl ChessApp {
             let scroll = std::mem::take(&mut self.scroll_moves);
             egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(ui.available_height() - 4.0).show(ui, |ui| {
                 if sans.is_empty() {
-                    ui.label(RichText::new("Todavía no hay jugadas").color(MUTED).italics());
+                    ui.label(RichText::new(tr.no_moves()).color(MUTED).italics());
                 }
                 egui::Grid::new("moves").num_columns(3).striped(true).min_col_width(30.0).spacing(vec2(6.0, 4.0)).show(ui, |ui| {
                     let rows = (sans.len() + offset).div_ceil(2);
@@ -926,6 +939,7 @@ impl ChessApp {
     }
 
     fn player_line(&self, ui: &mut Ui, color: Color) {
+        let tr = self.settings.tr();
         let thinking = self.job.as_ref().is_some_and(|j| j.color == color);
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(26.0, 26.0), egui::Sense::hover());
@@ -940,10 +954,10 @@ impl ChessApp {
                     parts.push(format_score(color.fold_wb(score, score.negate())));
                 }
                 if let Some(d) = info.depth {
-                    parts.push(format!("prof. {d}"));
+                    parts.push(tr.depth(d));
                 }
                 if let Some(it) = info.iterations {
-                    parts.push(format!("{} iter.", format_count(it)));
+                    parts.push(tr.iterations(&format_count(it)));
                 }
                 ui.label(RichText::new(parts.join("  ·  ")).color(MUTED).size(13.0));
             }
@@ -1016,7 +1030,8 @@ impl ChessApp {
         if !live {
             let label = egui::Rect::from_min_size(board_rect.left_top() + vec2(8.0, 8.0), vec2(170.0, 26.0));
             ui.painter().rect_filled(label, CornerRadius::same(6), Color32::from_black_alpha(170));
-            ui.painter().text(label.center(), Align2::CENTER_CENTER, format!("Revisando jugada {ply}"), FontId::proportional(13.5), Color32::WHITE);
+            let text = self.settings.tr().reviewing(ply);
+            ui.painter().text(label.center(), Align2::CENTER_CENTER, text, FontId::proportional(13.5), Color32::WHITE);
         }
 
         if live && self.phase == Phase::Setup && ending.is_none() {
@@ -1033,16 +1048,17 @@ impl ChessApp {
         painter.rect_filled(rect.translate(vec2(0.0, 4.0)), CornerRadius::same(14), Color32::from_black_alpha(120));
         painter.rect_filled(rect, CornerRadius::same(14), Color32::from_rgba_unmultiplied(28, 29, 34, 240));
         painter.rect_stroke(rect, CornerRadius::same(14), Stroke::new(1.5, ACCENT), StrokeKind::Inside);
+        let tr = self.settings.tr();
         let white = self.settings.player_name(Color::White);
         let black = self.settings.player_name(Color::Black);
-        painter.text(rect.center_top() + vec2(0.0, 24.0), Align2::CENTER_CENTER, format!("{white}  vs  {black}"), FontId::proportional(17.0), Color32::WHITE);
+        painter.text(rect.center_top() + vec2(0.0, 24.0), Align2::CENTER_CENTER, tr.white_vs_black(&white, &black), FontId::proportional(17.0), Color32::WHITE);
         let time = match self.settings.time_mode {
-            TimeMode::PerMove => format!("{:.1} s por jugada para los motores", self.settings.time_per_move),
-            TimeMode::Clock => format!("Reloj {}", format_preset((self.settings.clock_minutes, self.settings.clock_increment))),
+            TimeMode::PerMove => tr.engines_per_move(self.settings.time_per_move),
+            TimeMode::Clock => tr.clock_label(&format_preset((self.settings.clock_minutes, self.settings.clock_increment))),
         };
         painter.text(rect.center_top() + vec2(0.0, 48.0), Align2::CENTER_CENTER, time, FontId::proportional(13.5), MUTED);
         let button = egui::Rect::from_center_size(rect.center_bottom() - vec2(0.0, 30.0), vec2(160.0, 36.0));
-        let start = egui::Button::new(RichText::new("▶  Empezar").size(16.0).strong().color(Color32::BLACK)).fill(ACCENT);
+        let start = egui::Button::new(RichText::new(tr.start()).size(16.0).strong().color(Color32::BLACK)).fill(ACCENT);
         if ui.put(button, start).clicked() {
             self.start_game();
         }
@@ -1054,49 +1070,56 @@ impl ChessApp {
         painter.rect_filled(rect.translate(vec2(0.0, 4.0)), CornerRadius::same(14), Color32::from_black_alpha(120));
         painter.rect_filled(rect, CornerRadius::same(14), Color32::from_rgba_unmultiplied(28, 29, 34, 240));
         painter.rect_stroke(rect, CornerRadius::same(14), Stroke::new(1.5, ACCENT), StrokeKind::Inside);
+        let tr = self.settings.tr();
         let title = match ending.winner() {
-            Some(c) => format!("Ganan las {}", color_name(c).to_lowercase()),
-            None => "Tablas".to_string(),
+            Some(c) => tr.wins(c),
+            None => tr.draw().to_string(),
         };
         painter.text(rect.center_top() + vec2(0.0, 26.0), Align2::CENTER_CENTER, title, FontId::proportional(24.0), Color32::WHITE);
-        painter.text(rect.center_top() + vec2(0.0, 54.0), Align2::CENTER_CENTER, ending.description(), FontId::proportional(14.0), MUTED);
+        painter.text(rect.center_top() + vec2(0.0, 54.0), Align2::CENTER_CENTER, ending.description(tr), FontId::proportional(14.0), MUTED);
         let button = egui::Rect::from_center_size(rect.center_bottom() - vec2(0.0, 28.0), vec2(150.0, 32.0));
-        if ui.put(button, egui::Button::new(RichText::new("Nueva partida").size(15.0).strong())).clicked() {
+        if ui.put(button, egui::Button::new(RichText::new(tr.new_game()).size(15.0).strong())).clicked() {
             self.new_game();
         }
     }
 
     fn top_menus(&mut self, ui: &mut Ui) {
+        let tr = self.settings.tr();
         ui.horizontal(|ui| {
-            ui.menu_button("⚙  Opciones", |ui| {
-                ui.label(RichText::new("Tablero").color(MUTED));
-                for theme in BoardTheme::ALL {
-                    ui.radio_value(&mut self.settings.theme, theme, theme.name());
+            ui.menu_button(tr.options(), |ui| {
+                ui.label(RichText::new(tr.language()).color(MUTED));
+                for language in Language::ALL {
+                    ui.radio_value(&mut self.settings.language, Some(language), language.native_name());
                 }
                 ui.separator();
-                ui.checkbox(&mut self.settings.show_coordinates, "Coordenadas");
-                ui.checkbox(&mut self.settings.show_legal_moves, "Mostrar jugadas legales");
-                ui.checkbox(&mut self.settings.show_eval_bar, "Barra de evaluación");
-                ui.checkbox(&mut self.settings.show_engine_arrow, "Flecha con la jugada que piensa el motor");
+                ui.label(RichText::new(tr.board()).color(MUTED));
+                for theme in BoardTheme::ALL {
+                    ui.radio_value(&mut self.settings.theme, theme, tr.theme(theme));
+                }
+                ui.separator();
+                ui.checkbox(&mut self.settings.show_coordinates, tr.coordinates());
+                ui.checkbox(&mut self.settings.show_legal_moves, tr.show_legal_moves());
+                ui.checkbox(&mut self.settings.show_eval_bar, tr.eval_bar());
+                ui.checkbox(&mut self.settings.show_engine_arrow, tr.engine_arrow());
             });
-            ui.menu_button("📄  Partida", |ui| {
-                if ui.button("Copiar FEN").clicked() {
+            ui.menu_button(tr.game_menu(), |ui| {
+                if ui.button(tr.copy_fen()).clicked() {
                     let ply = self.view_ply.unwrap_or(self.game.ply());
                     ui.ctx().copy_text(pgn::to_fen(self.game.position_at(ply)));
-                    self.notice = Some("FEN copiada al portapapeles".into());
+                    self.notice = Some(tr.fen_copied().into());
                     ui.close();
                 }
-                if ui.button("Copiar PGN").clicked() {
+                if ui.button(tr.copy_pgn()).clicked() {
                     ui.ctx().copy_text(self.pgn_text());
-                    self.notice = Some("PGN copiado al portapapeles".into());
+                    self.notice = Some(tr.pgn_copied().into());
                     ui.close();
                 }
-                if ui.button("Guardar PGN").on_hover_text(games_dir().display().to_string()).clicked() {
+                if ui.button(tr.save_pgn()).on_hover_text(games_dir().display().to_string()).clicked() {
                     self.save_pgn();
                     ui.close();
                 }
                 ui.separator();
-                if ui.button("Cargar FEN o PGN…").clicked() {
+                if ui.button(tr.load_menu()).clicked() {
                     self.io = IoDialog { open: true, ..Default::default() };
                     ui.close();
                 }
@@ -1108,27 +1131,28 @@ impl ChessApp {
         if !self.io.open {
             return;
         }
+        let tr = self.settings.tr();
         let mut open = true;
         let mut loaded = None;
-        egui::Window::new("Cargar FEN o PGN")
+        egui::Window::new(tr.load_title())
             .open(&mut open)
             .collapsible(false)
             .default_width(480.0)
             .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
             .show(ctx, |ui| {
-                ui.label(RichText::new("Pega una posición FEN o una partida PGN (Cmd+V / Ctrl+V).").color(MUTED));
+                ui.label(RichText::new(tr.load_help()).color(MUTED));
                 ui.add(egui::TextEdit::multiline(&mut self.io.text).desired_rows(10).desired_width(f32::INFINITY).code_editor());
                 if let Some(err) = &self.io.error {
                     ui.label(RichText::new(err).color(Color32::from_rgb(255, 120, 110)));
                 }
                 ui.horizontal(|ui| {
-                    if ui.button(RichText::new("Cargar").strong()).clicked() {
+                    if ui.button(RichText::new(tr.load()).strong()).clicked() {
                         match pgn::read_game(&self.io.text) {
                             Ok(game) => loaded = Some(game),
-                            Err(e) => self.io.error = Some(e),
+                            Err(e) => self.io.error = Some(tr.pgn_error(&e)),
                         }
                     }
-                    if ui.button("Cancelar").clicked() {
+                    if ui.button(tr.cancel()).clicked() {
                         self.io.open = false;
                     }
                 });
@@ -1136,7 +1160,7 @@ impl ChessApp {
         if let Some(game) = loaded {
             let plies = game.ply();
             self.load_game(game);
-            self.notice = Some(format!("Partida cargada ({plies} medias jugadas). Pulsa Empezar para continuar."));
+            self.notice = Some(tr.game_loaded(plies));
             self.io.open = false;
         }
         self.io.open &= open;

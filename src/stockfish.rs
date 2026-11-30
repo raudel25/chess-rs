@@ -12,6 +12,32 @@ use shakmaty::{CastlingMode, EnPassantMode, Move};
 
 use crate::engine::{Engine, GameContext, MAX_LEVEL, Score, SearchInfo};
 
+/// Errors starting or talking to Stockfish.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StockfishError {
+    /// The executable was not found.
+    NotFound,
+    /// The executable exists but could not be started.
+    Spawn { path: String, reason: String },
+    /// The process exited unexpectedly.
+    Exited,
+    /// Reading from or writing to the process failed.
+    Io(String),
+}
+
+impl std::fmt::Display for StockfishError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StockfishError::NotFound => write!(f, "Stockfish executable not found (install it or set STOCKFISH_PATH)"),
+            StockfishError::Spawn { path, reason } => write!(f, "could not run {path}: {reason}"),
+            StockfishError::Exited => write!(f, "Stockfish exited unexpectedly"),
+            StockfishError::Io(reason) => write!(f, "error talking to Stockfish: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for StockfishError {}
+
 /// Level 1-10 to Stockfish's "Skill Level" (0-20).
 fn skill_for_level(level: u8) -> u8 {
     ((level.clamp(1, MAX_LEVEL) as u32 - 1) * 20 / (MAX_LEVEL as u32 - 1)) as u8
@@ -39,17 +65,18 @@ pub struct StockfishEngine {
 
 impl StockfishEngine {
     /// Starts Stockfish with a playing level between 1 and `MAX_LEVEL`.
-    pub fn new(level: u8) -> Result<StockfishEngine, String> {
+    pub fn new(level: u8) -> Result<StockfishEngine, StockfishError> {
         let skill = skill_for_level(level);
-        let path = find_stockfish().ok_or("no se encontro el ejecutable de Stockfish (instalalo o define STOCKFISH_PATH)")?;
+        let path = find_stockfish().ok_or(StockfishError::NotFound)?;
         let mut process = Command::new(&path)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|e| format!("no se pudo ejecutar {}: {e}", path.display()))?;
-        let stdin = process.stdin.take().ok_or("sin stdin")?;
-        let stdout = BufReader::new(process.stdout.take().ok_or("sin stdout")?);
+            .map_err(|e| StockfishError::Spawn { path: path.display().to_string(), reason: e.to_string() })?;
+        let missing_pipe = || StockfishError::Io("missing standard pipe".into());
+        let stdin = process.stdin.take().ok_or_else(missing_pipe)?;
+        let stdout = BufReader::new(process.stdout.take().ok_or_else(missing_pipe)?);
         let mut engine = StockfishEngine { process, stdin, stdout, skill: skill.min(20) };
         engine.send("uci")?;
         engine.wait_for("uciok")?;
@@ -59,21 +86,21 @@ impl StockfishEngine {
         Ok(engine)
     }
 
-    fn send(&mut self, command: &str) -> Result<(), String> {
-        writeln!(self.stdin, "{command}").map_err(|e| e.to_string())?;
-        self.stdin.flush().map_err(|e| e.to_string())
+    fn send(&mut self, command: &str) -> Result<(), StockfishError> {
+        writeln!(self.stdin, "{command}").map_err(|e| StockfishError::Io(e.to_string()))?;
+        self.stdin.flush().map_err(|e| StockfishError::Io(e.to_string()))
     }
 
-    fn read_line(&mut self) -> Result<String, String> {
+    fn read_line(&mut self) -> Result<String, StockfishError> {
         let mut line = String::new();
         match self.stdout.read_line(&mut line) {
-            Ok(0) => Err("Stockfish termino inesperadamente".into()),
+            Ok(0) => Err(StockfishError::Exited),
             Ok(_) => Ok(line.trim().to_string()),
-            Err(e) => Err(e.to_string()),
+            Err(e) => Err(StockfishError::Io(e.to_string())),
         }
     }
 
-    fn wait_for(&mut self, token: &str) -> Result<(), String> {
+    fn wait_for(&mut self, token: &str) -> Result<(), StockfishError> {
         while self.read_line()? != token {}
         Ok(())
     }
@@ -84,7 +111,7 @@ impl StockfishEngine {
         limit: Duration,
         stop: &AtomicBool,
         report: &mut dyn FnMut(SearchInfo),
-    ) -> Result<Option<Move>, String> {
+    ) -> Result<Option<Move>, StockfishError> {
         let start = Instant::now();
         let fen = Fen::from_position(ctx.start, EnPassantMode::Legal);
         let moves: Vec<String> = ctx.moves.iter().map(|m| m.to_uci(CastlingMode::Standard).to_string()).collect();

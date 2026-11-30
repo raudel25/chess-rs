@@ -15,7 +15,7 @@ pub struct RandomEngine;
 
 impl Engine for RandomEngine {
     fn name(&self) -> &'static str {
-        "Aleatorio"
+        "Random"
     }
 
     fn choose(&mut self, ctx: &GameContext, _: Duration, _: &AtomicBool, _: &mut dyn FnMut(SearchInfo)) -> Option<Move> {
@@ -28,7 +28,7 @@ pub struct GreedyEngine;
 
 impl Engine for GreedyEngine {
     fn name(&self) -> &'static str {
-        "Voraz"
+        "Greedy"
     }
 
     fn choose(&mut self, ctx: &GameContext, _: Duration, _: &AtomicBool, _: &mut dyn FnMut(SearchInfo)) -> Option<Move> {

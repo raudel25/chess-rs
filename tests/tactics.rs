@@ -67,8 +67,8 @@ fn avoid_stalemate() {
         let m = best(engine.as_mut(), AVOID_STALEMATE, 0.5);
         let mut pos = position(AVOID_STALEMATE);
         pos.play_unchecked(m);
-        assert!(!pos.is_stalemate(), "{} ahogo con {}", engine.name(), uci(m));
-        assert!(pos.is_checkmate(), "{} no vio el mate: {}", engine.name(), uci(m));
+        assert!(!pos.is_stalemate(), "{} stalemated with {}", engine.name(), uci(m));
+        assert!(pos.is_checkmate(), "{} missed the mate: {}", engine.name(), uci(m));
     }
 }
 
@@ -77,7 +77,7 @@ fn respects_time_limit() {
     for mut engine in engines() {
         let start = Instant::now();
         best(engine.as_mut(), shakmaty::fen::Fen::default().to_string().as_str(), 0.3);
-        assert!(start.elapsed() < Duration::from_millis(600), "{} tardo {:?}", engine.name(), start.elapsed());
+        assert!(start.elapsed() < Duration::from_millis(600), "{} took {:?}", engine.name(), start.elapsed());
     }
 }
 
@@ -112,7 +112,7 @@ fn engines_move_in_repeated_position() {
     assert_eq!(game.status(), GameStatus::Ongoing);
     for mut engine in engines() {
         let m = engine.choose(&game.context(), Duration::from_millis(200), &AtomicBool::new(false), &mut |_| {});
-        assert!(m.is_some(), "{} no devolvio jugada", engine.name());
+        assert!(m.is_some(), "{} returned no move", engine.name());
     }
 }
 

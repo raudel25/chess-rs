@@ -6,15 +6,44 @@ use shakmaty::{CastlingMode, Chess, Color, EnPassantMode, Position};
 
 use crate::game::{Game, GameStatus};
 
+/// Errors reading a FEN or a PGN game.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PgnError {
+    /// There is no text to read.
+    Empty,
+    /// The FEN is malformed.
+    InvalidFen(String),
+    /// The FEN is well formed but describes an illegal position.
+    IllegalPosition(String),
+    /// A token in the movetext is not a move.
+    UnknownMove(String),
+    /// A move is not legal in its position.
+    IllegalMove { move_number: u32, san: String },
+}
+
+impl std::fmt::Display for PgnError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PgnError::Empty => write!(f, "there is no text"),
+            PgnError::InvalidFen(reason) => write!(f, "invalid FEN: {reason}"),
+            PgnError::IllegalPosition(reason) => write!(f, "illegal position: {reason}"),
+            PgnError::UnknownMove(token) => write!(f, "unrecognised move: {token}"),
+            PgnError::IllegalMove { move_number, san } => write!(f, "illegal move at move {move_number}: {san}"),
+        }
+    }
+}
+
+impl std::error::Error for PgnError {}
+
 /// FEN of a position.
 pub fn to_fen(pos: &Chess) -> String {
     Fen::from_position(pos, EnPassantMode::Legal).to_string()
 }
 
 /// Position from a FEN.
-pub fn parse_fen(text: &str) -> Result<Chess, String> {
-    let fen = Fen::from_ascii(text.trim().as_bytes()).map_err(|e| format!("FEN invalida: {e}"))?;
-    fen.into_position(CastlingMode::Standard).map_err(|e| format!("posicion ilegal: {e}"))
+pub fn parse_fen(text: &str) -> Result<Chess, PgnError> {
+    let fen = Fen::from_ascii(text.trim().as_bytes()).map_err(|e| PgnError::InvalidFen(e.to_string()))?;
+    fen.into_position(CastlingMode::Standard).map_err(|e| PgnError::IllegalPosition(e.to_string()))
 }
 
 /// Result in PGN notation.
@@ -40,7 +69,7 @@ pub struct PgnHeaders<'a> {
 pub fn write_pgn(game: &Game, headers: &PgnHeaders) -> String {
     let mut out = String::new();
     let tags = [
-        ("Event", "Partida de chess-rs"),
+        ("Event", "chess-rs game"),
         ("Site", "chess-rs"),
         ("Date", headers.date),
         ("Round", "-"),
@@ -124,7 +153,7 @@ fn strip_movetext(text: &str) -> String {
 }
 
 /// Reads a PGN game (only the main line of the first game).
-pub fn read_pgn(text: &str) -> Result<Game, String> {
+pub fn read_pgn(text: &str) -> Result<Game, PgnError> {
     let mut start = Chess::default();
     let mut movetext = String::new();
     for line in text.lines() {
@@ -158,20 +187,19 @@ pub fn read_pgn(text: &str) -> Result<Game, String> {
         if clean.is_empty() {
             continue;
         }
-        let san = San::from_ascii(clean.as_bytes()).map_err(|_| format!("jugada no reconocida: {token}"))?;
-        let m = san
-            .to_move(game.current())
-            .map_err(|_| format!("jugada ilegal en la jugada {}: {token}", game.ply() / 2 + 1))?;
+        let san = San::from_ascii(clean.as_bytes()).map_err(|_| PgnError::UnknownMove(token.clone()))?;
+        let move_number = game.current().fullmoves().get();
+        let m = san.to_move(game.current()).map_err(|_| PgnError::IllegalMove { move_number, san: token.clone() })?;
         game.play(m);
     }
     Ok(game)
 }
 
 /// Reads a FEN position or a PGN game, depending on what the text looks like.
-pub fn read_game(text: &str) -> Result<Game, String> {
+pub fn read_game(text: &str) -> Result<Game, PgnError> {
     let text = text.trim();
     if text.is_empty() {
-        return Err("no hay texto".into());
+        return Err(PgnError::Empty);
     }
     // a FEN is a single line with the ranks separated by '/'
     if !text.contains('\n') && !text.starts_with('[') && text.split_whitespace().next().is_some_and(|b| b.matches('/').count() == 7) {
@@ -248,7 +276,10 @@ mod tests {
 
     #[test]
     fn rejects_illegal_moves() {
-        assert!(read_pgn("1. e4 e5 2. Ke3 Ke6 3. Qh5").is_err());
+        // 2. Ke3 is not legal: the king is still on e1
+        assert_eq!(read_pgn("1. e4 e5 2. Ke3 Ke6").err(), Some(PgnError::IllegalMove { move_number: 2, san: "Ke3".into() }));
+        assert_eq!(read_pgn("1. e4 xyz").err(), Some(PgnError::UnknownMove("xyz".into())));
+        assert_eq!(read_game("   ").err(), Some(PgnError::Empty));
     }
 
     #[test]

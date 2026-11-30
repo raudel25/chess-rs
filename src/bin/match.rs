@@ -28,10 +28,10 @@ struct Options {
     mcts: MctsParams,
 }
 
-const USAGE: &str = "uso: match [--white MOTOR] [--black MOTOR] [--games N] [--time SEG] [--max-plies N]
+const USAGE: &str = "usage: match [--white ENGINE] [--black ENGINE] [--games N] [--time SECS] [--max-plies N]
              [--random-plies N] [--threads N] [--white-level 1-10] [--black-level 1-10]
              [--c-puct X] [--minimax-weight X] [--value-scale X] [--prior-temperature X]
-motores: random, greedy, minimax, mcts, stockfish";
+engines: random, greedy, minimax, mcts, stockfish";
 
 fn parse_args() -> Result<Options, String> {
     let mut o = Options {
@@ -53,9 +53,9 @@ fn parse_args() -> Result<Options, String> {
         if flag == "-h" || flag == "--help" {
             return Err(USAGE.into());
         }
-        let value = args.get(i + 1).ok_or_else(|| format!("falta el valor de {flag}\n{USAGE}"))?;
-        let num = || value.parse::<f64>().map_err(|_| format!("valor invalido para {flag}: {value}"));
-        let kind = || PlayerKind::from_name(value).ok_or_else(|| format!("motor desconocido: {value}\n{USAGE}"));
+        let value = args.get(i + 1).ok_or_else(|| format!("missing value for {flag}\n{USAGE}"))?;
+        let num = || value.parse::<f64>().map_err(|_| format!("invalid value for {flag}: {value}"));
+        let kind = || PlayerKind::from_name(value).ok_or_else(|| format!("unknown engine: {value}\n{USAGE}"));
         match flag {
             "--white" => o.white = kind()?,
             "--black" => o.black = kind()?,
@@ -70,12 +70,12 @@ fn parse_args() -> Result<Options, String> {
             "--minimax-weight" => o.mcts.minimax_weight = num()? as f32,
             "--value-scale" => o.mcts.value_scale = num()? as f32,
             "--prior-temperature" => o.mcts.prior_temperature = num()? as f32,
-            _ => return Err(format!("opcion desconocida: {flag}\n{USAGE}")),
+            _ => return Err(format!("unknown option: {flag}\n{USAGE}")),
         }
         i += 2;
     }
     if o.white == PlayerKind::Human || o.black == PlayerKind::Human {
-        return Err("el humano no puede jugar sin interfaz".into());
+        return Err("the human cannot play without the interface".into());
     }
     Ok(o)
 }
@@ -131,17 +131,17 @@ fn play_game(index: usize, o: &Options, stats: &Mutex<Stats>) {
             time_b += start.elapsed();
             moves_b += 1;
         }
-        assert!(game.play(m), "{} jugo una jugada ilegal", engine.name());
+        assert!(game.play(m), "{} played an illegal move", engine.name());
     }
 
     let status = game.status();
     let winner = match status.winner() {
         Some(Color::White) => white_kind.to_string(),
         Some(Color::Black) => black_kind.to_string(),
-        None => "tablas".to_string(),
+        None => "draw".to_string(),
     };
-    let reason = if status.is_over() { status.description() } else { "limite de jugadas" };
-    println!("Partida {:>2}: {white_kind} (B) vs {black_kind} (N) -> {winner} en {} plies ({reason})", index + 1, game.ply());
+    let reason = if status.is_over() { status.to_string() } else { "move limit".to_string() };
+    println!("Game {:>2}: {white_kind} (W) vs {black_kind} (B) -> {winner} in {} plies ({reason})", index + 1, game.ply());
 
     let mut s = stats.lock().unwrap();
     let (time_a, moves_a, time_b2, moves_b2) =
@@ -188,8 +188,8 @@ fn main() {
 
     let s = stats.lock().unwrap();
     let avg = |t: Duration, n: u32| if n == 0 { 0.0 } else { t.as_secs_f64() / n as f64 };
-    println!("\nResultado: {} {} - {} {}, tablas {}", o.white, s.wins_a, s.wins_b, o.black, s.draws);
+    println!("\nResult: {} {} - {} {}, draws {}", o.white, s.wins_a, s.wins_b, o.black, s.draws);
     let score = (s.wins_a as f64 + 0.5 * s.draws as f64) / o.games.max(1) as f64;
-    println!("Puntuacion de {}: {:.1}%", o.white, score * 100.0);
-    println!("Tiempo medio por jugada: {} {:.2}s, {} {:.2}s", o.white, avg(s.time_a, s.moves_a), o.black, avg(s.time_b, s.moves_b));
+    println!("{} score: {:.1}%", o.white, score * 100.0);
+    println!("Average time per move: {} {:.2}s, {} {:.2}s", o.white, avg(s.time_a, s.moves_a), o.black, avg(s.time_b, s.moves_b));
 }

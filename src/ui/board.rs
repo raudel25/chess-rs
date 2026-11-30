@@ -23,14 +23,6 @@ pub enum BoardTheme {
 impl BoardTheme {
     pub const ALL: [BoardTheme; 3] = [BoardTheme::Wood, BoardTheme::Green, BoardTheme::Blue];
 
-    pub fn name(self) -> &'static str {
-        match self {
-            BoardTheme::Wood => "Madera",
-            BoardTheme::Green => "Verde",
-            BoardTheme::Blue => "Azul",
-        }
-    }
-
     /// (light square, dark square)
     pub fn colors(self) -> (Color32, Color32) {
         match self {

@@ -47,7 +47,7 @@ impl PlayerKind {
     }
 
     /// Creates the matching engine with a level between 1 and `MAX_LEVEL` (`None` for the human).
-    pub fn create_engine(self, level: u8) -> Result<Option<Box<dyn Engine>>, String> {
+    pub fn create_engine(self, level: u8) -> Result<Option<Box<dyn Engine>>, stockfish::StockfishError> {
         let mut engine: Box<dyn Engine> = match self {
             PlayerKind::Human => return Ok(None),
             PlayerKind::Random => Box::new(players::RandomEngine),
@@ -71,12 +71,13 @@ impl PlayerKind {
     }
 }
 
+/// English name, for logs and the command line. The interface translates the names itself.
 impl fmt::Display for PlayerKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            PlayerKind::Human => "Humano",
-            PlayerKind::Random => "Aleatorio",
-            PlayerKind::Greedy => "Voraz",
+            PlayerKind::Human => "Human",
+            PlayerKind::Random => "Random",
+            PlayerKind::Greedy => "Greedy",
             PlayerKind::MiniMax => "MiniMax",
             PlayerKind::Mcts => "MCTS",
             PlayerKind::Stockfish => "Stockfish",

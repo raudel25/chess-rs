@@ -61,5 +61,5 @@ fn main() {
         w.join().unwrap();
     }
     let (w, d, l) = *score.lock().unwrap();
-    println!("evaluacion nueva {w} - {l} clasica, tablas {d} -> {:.0}%", (w as f64 + d as f64 / 2.0) / games as f64 * 100.0);
+    println!("new evaluation {w} - {l} classic, draws {d} -> {:.0}%", (w as f64 + d as f64 / 2.0) / games as f64 * 100.0);
 }
