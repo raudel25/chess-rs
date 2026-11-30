@@ -24,7 +24,7 @@ A library (`src/lib.rs`) plus two binaries: the interface (`src/main.rs` + `src/
   - Every engine must respect `limit` and the `stop` flag.
   - Engines run on another thread inside an `Arc<Mutex<Box<dyn Engine>>>`.
 - `eval.rs`: PeSTO tables per phase, pawn structure, bishop pair, rooks on open files. `piece_value` (simple values) is only used to order moves and prune.
-- `alphabeta.rs`: negamax with iterative deepening, TT, MVV-LVA, killers, null move, check extension and quiescence with delta pruning. The evaluation is pluggable (`with_eval`), which allows A/B testing of evaluations.
+- `alphabeta.rs`: negamax with iterative deepening, TT, MVV-LVA, killers, history heuristic, PVS, late move reductions (`lmr_reduction`, from depth 3 and the 4th move, quiet moves only), null move, check extension and quiescence with delta pruning. The evaluation is pluggable (`with_eval`), which allows A/B testing of evaluations.
   - Levels 1–9: node budget (`LEVELS`) plus a random pick among moves within a margin (`pick_with_margin`).
   - `root_scores` is bounded by nodes, time and depth: without those limits it could hang.
 - `mcts.rs`: node arena (`Vec<Node>`). Each expansion evaluates **all** children with quiescence. PUCT priors, mate solver, implicit minimax backups, tree reuse between moves.
@@ -78,6 +78,8 @@ A library (`src/lib.rs`) plus two binaries: the interface (`src/main.rs` + `src/
   - Use random openings (`--random-plies`) and alternate colors.
   - With fewer than ~16 games there is a lot of noise.
 - Engine-vs-itself games exaggerate differences.
+- `examples/search_ab.rs` keeps a frozen copy of the search before LMR (`examples/search_ab/old_alphabeta.rs`) to A/B search changes; `examples/budget_depth.rs` shows the depth each level reaches. LMR/history/PVS scored 66 % in 32 games at 0.5 s.
+- Level gradation needs **at least ~48 games per pair**: with 16 games a 2-vs-3 pair came out 50 % and with 48 it was 84 %.
 - **Puzzles:** after regenerating them with `make_puzzles`, run `verify_puzzles` (Stockfish) and remove the reported ones: a puzzle where another move also wins is unfair.
 - Discarded experiments (do not repeat them without a new idea):
   - **MCTS with lazy evaluation** (heuristic priors and only the leaf evaluated with quiescence): ~90× more iterations, but only 9–16 % against full expansion.

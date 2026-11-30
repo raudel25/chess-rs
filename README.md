@@ -7,7 +7,7 @@ Chess in Rust with a graphical interface ([egui](https://github.com/emilk/egui))
 | Human | Moves by clicking or dragging the piece |
 | Random | Random legal move |
 | Greedy | Best evaluation at depth 1 |
-| MiniMax | Negamax with alpha-beta pruning, iterative deepening, transposition table, quiescence search, null move and check extension. It uses an unfinished search depth and does not start one it would not have time to use |
+| MiniMax | Negamax with alpha-beta pruning, iterative deepening, transposition table, principal variation search, late move reductions, killer moves and history heuristic, quiescence search, null move and check extension. It uses an unfinished search depth and does not start one it would not have time to use |
 | MCTS | Monte Carlo Tree Search with quiescence evaluation, PUCT priors, a mate solver and *implicit minimax backups* |
 | Stockfish | External engine over UCI (it must be installed) |
 
@@ -132,7 +132,8 @@ Tactical positions (mate in 1 for each color, mate in 2 with a queen sacrifice, 
 | `assets/icon.svg`, `assets/icon/` | Application icon and its PNGs |
 | `packaging/`, `scripts/` | `Info.plist` and `.desktop`, plus the packaging and installation scripts |
 | `src/bin/match.rs` | Games without the interface |
-| `examples/eval_ab.rs` | Comparison of the current evaluation with the classic one |
+| `examples/eval_ab.rs`, `examples/search_ab.rs` | A/B of the current evaluation and search against earlier versions |
+| `examples/budget_depth.rs` | Depth reached by each level (to calibrate the levels) |
 | `examples/make_puzzles.rs`, `examples/verify_puzzles.rs` | Puzzle generation and verification |
 
 ## Credits

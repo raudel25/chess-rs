@@ -5,6 +5,7 @@ Notable changes to the project. The format is based on [Keep a Changelog](https:
 ## [Unreleased]
 
 ### Added
+- **MiniMax: late move reductions, history heuristic and principal variation search.** Late quiet moves are searched less deeply (and re-searched if they turn out better). It reaches about 4 more plies in the same time (depth 12 instead of 8 in the reference position) and scores 66 % (17-7, 8 draws) against the previous search. The `search_ab` example reproduces the comparison. Levels 1–8 are practically unchanged (LMR only acts from depth 3) and the gap between neighbouring levels is still 70–85 %.
 - **Game review:** evaluation graph, inaccuracies/mistakes/blunders graded by the drop in winning chances (lichess formula) with the best alternative on the board, and accuracy and ACPL per side. New `review` module.
 - **Live analysis** with the three best lines (multi-PV) of the position on the board; it pauses while an engine thinks. `AlphaBeta::analyze` and `pv_from_tt` in the library.
 - **Puzzle mode** with 119 puzzles (mates in 1–3, material wins) generated with our engine (`examples/make_puzzles.rs`) and confirmed by Stockfish (`examples/verify_puzzles.rs`). Hints, solution, retry and saved statistics. New `puzzle` module.
@@ -38,6 +39,7 @@ Notable changes to the project. The format is based on [Keep a Changelog](https:
 - The ⚙ Options and 📄 Game menus take their own row.
 
 ### Fixed
+- The lines of the multi-PV analysis are shown best first (with reductions, a later line can come out slightly better than an earlier one).
 - The low MiniMax levels could keep thinking forever: the step that scores every move had no node, time or depth limit. Also, when interrupted, it chose among a partial list of moves.
 - With long clocks the engine thought for minutes per move (~2 minutes with 60 minutes).
 - The menus were drawn over the top player's line.
