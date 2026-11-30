@@ -3,6 +3,7 @@
 pub mod alphabeta;
 pub mod engine;
 pub mod eval;
+mod eval_params;
 pub mod game;
 pub mod mcts;
 pub mod pgn;
@@ -10,6 +11,7 @@ pub mod players;
 pub mod puzzle;
 pub mod review;
 pub mod stockfish;
+pub mod tt;
 
 pub use engine::{Engine, GameContext, MAX_LEVEL, Score, SearchInfo};
 

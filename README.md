@@ -7,7 +7,7 @@ Chess in Rust with a graphical interface ([egui](https://github.com/emilk/egui))
 | Human | Moves by clicking or dragging the piece |
 | Random | Random legal move |
 | Greedy | Best evaluation at depth 1 |
-| MiniMax | Negamax with alpha-beta pruning, iterative deepening, transposition table, principal variation search, late move reductions, killer moves and history heuristic, quiescence search, null move and check extension. It uses an unfinished search depth and does not start one it would not have time to use |
+| MiniMax | Negamax with alpha-beta pruning, iterative deepening with aspiration windows, transposition table, principal variation search, late move reductions, killer moves and history heuristic, static exchange evaluation, quiescence search, adaptive null move, reverse futility, futility and late move pruning, and check extension. It uses an unfinished search depth and does not start one it would not have time to use |
 | MCTS | Monte Carlo Tree Search with quiescence evaluation, PUCT priors, a mate solver and *implicit minimax backups* |
 | Stockfish | External engine over UCI (it must be installed) |
 
@@ -17,13 +17,16 @@ The interface is available in English and Spanish.
 
 ### Evaluation
 
-All the built-in engines share the same static evaluation (`src/eval.rs`):
+All the built-in engines share the same static evaluation (`src/eval.rs`), with a middlegame and an endgame weight for every term, blended according to the material left:
 
-- [PeSTO](https://www.chessprogramming.org/PeSTO%27s_Evaluation_Function) middlegame and endgame tables, blended according to the material left.
+- Material and a table of squares for each piece.
 - Pawn structure: passed pawns (by rank), doubled and isolated pawns.
 - Bishop pair and rooks on open or half-open files.
+- Mobility of knights, bishops, rooks and queens.
+- King safety: attacks on the squares around the king, pawn shield and open files.
+- Tempo (the side to move).
 
-Against the previous classic evaluation (material + one table per piece) it wins 83 % of the games with the same engine: `cargo run --release --example eval_ab -- 32 0.5`.
+The weights (`src/eval_params.rs`) were fitted with [Texel's tuning method](https://www.chessprogramming.org/Texel%27s_Tuning_Method) on 1.6 million positions from games of the engine against itself, starting from the [PeSTO](https://www.chessprogramming.org/PeSTO%27s_Evaluation_Function) tables. The tuned evaluation scores 62 % against the PeSTO one with the same search (`cargo run --release --example eval_ab -- 100 0.2`), which in turn scored 83 % against a classic evaluation of material and one table per piece (`eval_ab -- 32 0.5 classic`).
 
 ## Usage
 
@@ -34,14 +37,14 @@ cargo run --release
 ```
 
 - **Setup:** when the app opens or *New* is pressed, the game waits in a setup phase: you choose players, levels and time control, and nobody moves until you press **▶ Start**.
-- **Levels 1–10** for MiniMax, MCTS and Stockfish; 10 is full strength. In MiniMax each level searches ~1.7× more positions than the previous one, and the low levels make "human" mistakes (they pick among moves almost as good as the best). Measured in engine-vs-itself games, each level beats the previous one 70–80 % of the time.
+- **Levels 1–10** for MiniMax, MCTS and Stockfish; 10 is full strength. In MiniMax each level searches ~1.5× more positions than the previous one, and the low levels make "human" mistakes (they pick among moves almost as good as the best). Measured in engine-vs-itself games, each level beats the previous one 70–80 % of the time.
 - **Time:** a fixed time per move for the engines, or a game **clock** with increment (1+0, 3+2, 5+3, 10+5…) for both players. Running out of time loses. With a clock, the engine spreads its time but never thinks longer than a configurable maximum per move (5 s by default).
 - **Engines only:** a configurable *pause between moves* (1 s by default) lets you follow the game; the pause does not count on the clock.
 - **Hints:** the 💡 button (or `H`) draws an arrow with the best move. Optionally, a blue arrow shows the move the engine is considering (Options).
 - **Game (📄):** copy the FEN of the position, copy or save the game as PGN (in `~/Documents/chess-rs/`) and load a pasted FEN or PGN.
 - **Game review:** when a game ends (or from the *Game* menu), every position is analysed: an evaluation graph (click it to jump to a move), inaccuracies `?!`, mistakes `?` and blunders `??` marked in the move list with the best alternative shown on the board, and the accuracy and average centipawn loss of each side. Moves are graded by the drop in winning chances, as lichess does.
 - **Live analysis:** the three best lines with their evaluation for the position on the board (Options). It pauses while an engine is thinking, so it does not take CPU from it.
-- **Puzzles (🧩):** 119 tactical puzzles (mates in 1–3 and material wins) with hints, solution, retry and statistics. They were generated with our own engine and every one is confirmed by Stockfish.
+- **Puzzles (🎯):** 119 tactical puzzles (mates in 1–3 and material wins) with hints, solution, retry and statistics. They were generated with our own engine and every one is confirmed by Stockfish.
 - **Sounds** for moves, captures, check, end of game and puzzles (they can be turned off in Options). They are synthesised by the app and played with the system player (`afplay`, `paplay` or `aplay`).
 - **The game in progress is kept:** when the app opens again it is restored, with the clocks, ready to continue.
 - **Move list:** click a move to review that position.
@@ -86,6 +89,15 @@ cargo run --release --example verify_puzzles
 
 Remove the puzzles that `verify_puzzles` reports (another move also wins, so they are ambiguous).
 
+### Tuning the evaluation
+
+```sh
+cargo run --release --example texel_data -- 20000 10     # self-play positions (about 30 minutes on 10 cores)
+cargo run --release --example texel_tune -- target/texel/positions.txt 1000 1e-8
+```
+
+`texel_tune` rewrites `src/eval_params.rs`. Check the new weights with `eval_ab` before keeping them.
+
 ### Icon
 
 The icon is `assets/icon.svg`. After changing it, regenerate the PNGs with `cargo run --release --example make_icon`.
@@ -100,12 +112,18 @@ It is looked up in `STOCKFISH_PATH`, in the `PATH` and in the usual locations (`
 cargo run --release --bin match -- --white minimax --black mcts --games 10 --time 1 --threads 8
 ```
 
-Options: `--games`, `--time` (seconds per move), `--max-plies`, `--random-plies` (random opening moves, shared by each pair of games), `--threads`, `--white-level`/`--black-level` (1–10, for the `--white` and `--black` engines) and the MCTS parameters (`--c-puct`, `--minimax-weight`, `--value-scale`, `--prior-temperature`).
+Options: `--games`, `--time` (seconds per move), `--max-plies`, `--random-plies` (random opening moves, shared by each pair of games), `--threads`, `--white-level`/`--black-level` (1–10, for the `--white` and `--black` engines), `--stockfish-elo` (1320–3190: Stockfish limited to that rating instead of a level, to measure our engines) and the MCTS parameters (`--c-puct`, `--minimax-weight`, `--value-scale`, `--prior-temperature`).
 
 For example, to check how the levels are graded:
 
 ```sh
 cargo run --release --bin match -- --white minimax --black minimax --white-level 3 --black-level 4 --games 16 --time 0.3 --threads 8 --random-plies 4
+```
+
+And to estimate the Elo of MiniMax at full strength (about 2700 at 0.5 s per move, on Stockfish's rating scale):
+
+```sh
+cargo run --release --bin match -- --white minimax --black stockfish --stockfish-elo 2800 --games 40 --time 0.5 --threads 10 --random-plies 4
 ```
 
 ## Tests
@@ -121,7 +139,8 @@ Tactical positions (mate in 1 for each color, mate in 2 with a queen sacrifice, 
 | Path | Contents |
 |---|---|
 | `src/engine.rs` | `Engine` trait, game context, scores and clock time allocation |
-| `src/eval.rs` | Static evaluation (PeSTO + pawn structure) |
+| `src/eval.rs`, `src/eval_params.rs` | Static evaluation and its tuned weights |
+| `src/tt.rs` | Transposition table |
 | `src/alphabeta.rs` | MiniMax and its levels |
 | `src/mcts.rs` | Monte Carlo Tree Search and its levels |
 | `src/players.rs`, `src/stockfish.rs` | Random, greedy and Stockfish over UCI |
@@ -134,6 +153,7 @@ Tactical positions (mate in 1 for each color, mate in 2 with a queen sacrifice, 
 | `src/bin/match.rs` | Games without the interface |
 | `examples/eval_ab.rs`, `examples/search_ab.rs` | A/B of the current evaluation and search against earlier versions |
 | `examples/budget_depth.rs` | Depth reached by each level (to calibrate the levels) |
+| `examples/texel_data.rs`, `examples/texel_tune.rs` | Evaluation tuning (Texel's method) |
 | `examples/make_puzzles.rs`, `examples/verify_puzzles.rs` | Puzzle generation and verification |
 
 ## Development

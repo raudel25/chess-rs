@@ -38,6 +38,9 @@ impl std::fmt::Display for StockfishError {
 
 impl std::error::Error for StockfishError {}
 
+/// Ratings accepted by Stockfish's `UCI_Elo` (Stockfish 16 and later).
+pub const ELO_RANGE: std::ops::RangeInclusive<u16> = 1320..=3190;
+
 /// Level 1-10 to Stockfish's "Skill Level" (0-20).
 fn skill_for_level(level: u8) -> u8 {
     ((level.clamp(1, MAX_LEVEL) as u32 - 1) * 20 / (MAX_LEVEL as u32 - 1)) as u8
@@ -66,7 +69,22 @@ pub struct StockfishEngine {
 impl StockfishEngine {
     /// Starts Stockfish with a playing level between 1 and `MAX_LEVEL`.
     pub fn new(level: u8) -> Result<StockfishEngine, StockfishError> {
-        let skill = skill_for_level(level);
+        let mut engine = StockfishEngine::start(skill_for_level(level))?;
+        engine.send(&format!("setoption name Skill Level value {}", engine.skill))?;
+        engine.ready()?;
+        Ok(engine)
+    }
+
+    /// Starts Stockfish limited to an Elo rating (`ELO_RANGE`), to measure other engines.
+    pub fn with_elo(elo: u16) -> Result<StockfishEngine, StockfishError> {
+        let mut engine = StockfishEngine::start(20)?;
+        engine.send("setoption name UCI_LimitStrength value true")?;
+        engine.send(&format!("setoption name UCI_Elo value {}", elo.clamp(*ELO_RANGE.start(), *ELO_RANGE.end())))?;
+        engine.ready()?;
+        Ok(engine)
+    }
+
+    fn start(skill: u8) -> Result<StockfishEngine, StockfishError> {
         let path = find_stockfish().ok_or(StockfishError::NotFound)?;
         let mut process = Command::new(&path)
             .stdin(Stdio::piped())
@@ -80,10 +98,12 @@ impl StockfishEngine {
         let mut engine = StockfishEngine { process, stdin, stdout, skill: skill.min(20) };
         engine.send("uci")?;
         engine.wait_for("uciok")?;
-        engine.send(&format!("setoption name Skill Level value {}", engine.skill))?;
-        engine.send("isready")?;
-        engine.wait_for("readyok")?;
         Ok(engine)
+    }
+
+    fn ready(&mut self) -> Result<(), StockfishError> {
+        self.send("isready")?;
+        self.wait_for("readyok")
     }
 
     fn send(&mut self, command: &str) -> Result<(), StockfishError> {

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use chess_rs::game::Game;
 use chess_rs::mcts::{MctsEngine, MctsParams};
+use chess_rs::stockfish::StockfishEngine;
 use chess_rs::{Engine, PlayerKind};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
@@ -26,11 +27,13 @@ struct Options {
     level_a: u8,
     level_b: u8,
     mcts: MctsParams,
+    /// Plays Stockfish limited to this rating instead of a level, to measure our engines.
+    stockfish_elo: Option<u16>,
 }
 
 const USAGE: &str = "usage: match [--white ENGINE] [--black ENGINE] [--games N] [--time SECS] [--max-plies N]
              [--random-plies N] [--threads N] [--white-level 1-10] [--black-level 1-10]
-             [--c-puct X] [--minimax-weight X] [--value-scale X] [--prior-temperature X]
+             [--stockfish-elo 1320-3190] [--c-puct X] [--minimax-weight X] [--value-scale X] [--prior-temperature X]
 engines: random, greedy, minimax, mcts, stockfish";
 
 fn parse_args() -> Result<Options, String> {
@@ -45,6 +48,7 @@ fn parse_args() -> Result<Options, String> {
         level_a: chess_rs::MAX_LEVEL,
         level_b: chess_rs::MAX_LEVEL,
         mcts: MctsParams::default(),
+        stockfish_elo: None,
     };
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
@@ -66,6 +70,7 @@ fn parse_args() -> Result<Options, String> {
             "--threads" => o.threads = (num()? as usize).max(1),
             "--white-level" => o.level_a = num()? as u8,
             "--black-level" => o.level_b = num()? as u8,
+            "--stockfish-elo" => o.stockfish_elo = Some(num()? as u16),
             "--c-puct" => o.mcts.c_puct = num()? as f32,
             "--minimax-weight" => o.mcts.minimax_weight = num()? as f32,
             "--value-scale" => o.mcts.value_scale = num()? as f32,
@@ -85,6 +90,9 @@ fn create(kind: PlayerKind, level: u8, o: &Options) -> Box<dyn Engine> {
         let mut engine = MctsEngine::with_params(o.mcts);
         engine.set_level(level);
         return Box::new(engine);
+    }
+    if let (PlayerKind::Stockfish, Some(elo)) = (kind, o.stockfish_elo) {
+        return Box::new(StockfishEngine::with_elo(elo).unwrap_or_else(|e| panic!("{e}")));
     }
     kind.create_engine(level).unwrap_or_else(|e| panic!("{e}")).expect("not a human")
 }
@@ -191,5 +199,9 @@ fn main() {
     println!("\nResult: {} {} - {} {}, draws {}", o.white, s.wins_a, s.wins_b, o.black, s.draws);
     let score = (s.wins_a as f64 + 0.5 * s.draws as f64) / o.games.max(1) as f64;
     println!("{} score: {:.1}%", o.white, score * 100.0);
+    if score > 0.0 && score < 1.0 {
+        // logistic Elo model: the expected score of a player rated D points higher is 1 / (1 + 10^(-D/400))
+        println!("Elo difference: {:+.0}", -400.0 * (1.0 / score - 1.0).log10());
+    }
     println!("Average time per move: {} {:.2}s, {} {:.2}s", o.white, avg(s.time_a, s.moves_a), o.black, avg(s.time_b, s.moves_b));
 }
