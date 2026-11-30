@@ -4,6 +4,8 @@ Notable changes to the project. The format is based on [Keep a Changelog](https:
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-29
+
 ### Added
 - **CI and releases:** GitHub Actions tests every push and pull request on Linux and macOS, and every push to `main` publishes a release (tag `vX.Y.Z`, macOS app, Linux package and notes from this changelog). `scripts/release.sh` and the `/release` Claude Code skill prepare the release from `develop`.
 - The Linux installer uses the prebuilt binary when run from a release package.
