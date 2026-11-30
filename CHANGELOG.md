@@ -10,9 +10,11 @@ Notable changes to the project. The format is based on [Keep a Changelog](https:
   - Pruning from the static evaluation: reverse futility, futility and late move pruning, a null move reduced more the further the position is above beta, and late move reductions adjusted by node type and by whether the position is improving.
   - Static exchange evaluation: captures that lose material are skipped in the quiescence search and ordered last.
   - In the same time it reaches depth 15 instead of 12 in the reference position, and it scores 82 % (73-10, 17 draws) against the previous search. The `search_ab` example reproduces the comparison.
+- **Better move ordering for MiniMax:** countermove heuristic (the quiet reply that refuted the previous move) and continuation history (how good a quiet move is after the previous move and after our own one before it). The history tables are updated with "gravity" and the quiet moves searched before a cutoff are penalized. It scores 63 % (44-18, 38 draws) against the previous search.
 - `match --stockfish-elo N` plays Stockfish limited to a rating (1320–3190) and the result shows the Elo difference, to measure the absolute strength of our engines.
 
 ### Changed
+- The transposition table is a fixed array of 32 MiB (two-entry buckets, the deeper search and the newest) instead of a hash map that was cleared when it reached 4 million entries. New `tt` module.
 - The node budgets of MiniMax levels 1–9 were recalibrated so each level plays like before (about 50 % against the same level of the previous search in 96 games).
 - The release commit on `develop` is marked `[skip ci]`: the release workflow on `main` already runs the tests, so they no longer run twice per release.
 

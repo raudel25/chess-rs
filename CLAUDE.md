@@ -24,8 +24,9 @@ A library (`src/lib.rs`) plus two binaries: the interface (`src/main.rs` + `src/
   - Every engine must respect `limit` and the `stop` flag.
   - Engines run on another thread inside an `Arc<Mutex<Box<dyn Engine>>>`.
 - `eval.rs`: PeSTO tables per phase, pawn structure, bishop pair, rooks on open files. `piece_value` (simple values) is only used to order moves and prune.
-- `alphabeta.rs`: negamax with iterative deepening and aspiration windows, TT, MVV-LVA, killers, history heuristic, PVS (also at the root), late move reductions (`lmr_reduction`, from depth 3 and the 4th move, quiet moves only; less in PV nodes, more when not *improving*), static exchange evaluation (`see`), adaptive null move, reverse futility, futility and late move pruning (non-PV nodes only), check extension and quiescence with delta and SEE pruning. The evaluation is pluggable (`with_eval`), which allows A/B testing of evaluations.
-  - `evals[ply]` keeps the static evaluation along the path for the *improving* flag; the root sets `evals[0]`.
+- `tt.rs`: fixed transposition table (32 MiB, buckets with a depth-preferred and an always-replace entry, a generation per search). Entries are packed into two `u64` so the table is zeroed memory that costs nothing until used; moves are stored as 16 bits (`encode_move`/`decode_move`).
+- `alphabeta.rs`: negamax with iterative deepening and aspiration windows, TT, MVV-LVA, killers, countermoves, history and continuation history (with gravity and penalties for the quiet moves tried before a cutoff), PVS (also at the root), late move reductions (`lmr_reduction`, from depth 3 and the 4th move, quiet moves only; less in PV nodes, more when not *improving*), static exchange evaluation (`see`), adaptive null move, reverse futility, futility and late move pruning (non-PV nodes only), check extension and quiescence with delta and SEE pruning. The evaluation is pluggable (`with_eval`), which allows A/B testing of evaluations.
+  - `evals[ply]` keeps the static evaluation along the path for the *improving* flag, and `stack[ply]` the move made (as `piece_to`) for the countermove and continuation history; the root and `root_scores`/`root_excluding` set index 0.
   - Levels 1–9: node budget (`LEVELS`) plus a random pick among moves within a margin (`pick_with_margin`).
   - Any search change alters what a node budget is worth: recalibrate `LEVELS` so each new level scores ~50 % against the same level of the previous search (`search_ab <games> <secs> <level>`, ≥96 games: node-limited games are fast).
   - `root_scores` is bounded by nodes, time and depth: without those limits it could hang.
@@ -93,6 +94,7 @@ A library (`src/lib.rs`) plus two binaries: the interface (`src/main.rs` + `src/
 - `examples/search_ab.rs` keeps a frozen copy of an earlier search (`examples/search_ab/old_alphabeta.rs`, now the search before aspiration windows, the static-eval pruning and SEE) to A/B search changes; refresh it when a change is accepted. `examples/budget_depth.rs` shows the depth each level reaches.
   - LMR/history/PVS scored 66 % in 32 games at 0.5 s.
   - Cumulative, 100 games at 0.2 s: aspiration + root PVS 60 %; + static-eval pruning 77 %; + SEE 82 %. Engine-vs-engine results exaggerate: against Stockfish it was +150 Elo.
+  - Fixed transposition table alone: 50 % at 0.2 s (the old map never filled up in such short searches, and the fixed table is a bit slower per node). With countermove and continuation history: 63 %.
 - Level gradation needs **at least ~48 games per pair**: with 16 games a 2-vs-3 pair came out 50 % and with 48 it was 84 %.
 - **Puzzles:** after regenerating them with `make_puzzles`, run `verify_puzzles` (Stockfish) and remove the reported ones: a puzzle where another move also wins is unfair.
 - Discarded experiments (do not repeat them without a new idea):

@@ -10,6 +10,7 @@ pub mod players;
 pub mod puzzle;
 pub mod review;
 pub mod stockfish;
+pub mod tt;
 
 pub use engine::{Engine, GameContext, MAX_LEVEL, Score, SearchInfo};
 
