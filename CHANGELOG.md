@@ -4,6 +4,8 @@ Notable changes to the project. The format is based on [Keep a Changelog](https:
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-30
+
 ### Added
 - **MiniMax went from ~2450 to ~2700 Elo** at 0.5 s per move, measured against Stockfish limited by rating (47.5 % against 2800 and 10 % against 3000 in 40 games each), with the three changes below.
 - **Stronger MiniMax search (~2450 → ~2600 Elo at 0.5 s per move, measured against Stockfish limited by rating):**
