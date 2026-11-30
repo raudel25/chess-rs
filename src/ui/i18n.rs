@@ -136,6 +136,22 @@ texts! {
     cancel: "Cancel", "Cancelar";
     time_draw: "Draw: out of time, but the opponent cannot mate", "Tablas: sin tiempo, pero el rival no puede dar mate";
     game_file_prefix: "game", "partida";
+    // native macOS menu bar
+    menu_game: "Game", "Partida";
+    menu_view: "View", "Ver";
+    menu_window: "Window", "Ventana";
+    menu_services: "Services", "Servicios";
+    menu_hide_others: "Hide Others", "Ocultar otros";
+    menu_show_all: "Show All", "Mostrar todo";
+    menu_minimize: "Minimize", "Minimizar";
+    menu_fullscreen: "Enter Full Screen", "Pantalla completa";
+    menu_start: "Start Game", "Empezar partida";
+    menu_undo: "Undo Move", "Deshacer jugada";
+    menu_hint: "Hint", "Pista";
+    menu_pause: "Pause / Resume", "Pausar / Reanudar";
+    menu_flip: "Flip Board", "Girar el tablero";
+    menu_theme: "Board Theme", "Tema del tablero";
+    menu_comments: "Chess with MiniMax, MCTS and Stockfish engines", "Ajedrez con motores MiniMax, MCTS y Stockfish";
 }
 
 impl Tr {
@@ -271,6 +287,27 @@ impl Tr {
             (Language::Spanish, GameStatus::FiftyMoves) => "Tablas por la regla de 50 jugadas".into(),
             (Language::English, GameStatus::Repetition) => "Draw by threefold repetition".into(),
             (Language::Spanish, GameStatus::Repetition) => "Tablas por triple repetición".into(),
+        }
+    }
+
+    pub fn menu_about(self) -> String {
+        match self.0 {
+            Language::English => format!("About {}", self.app_title()),
+            Language::Spanish => format!("Acerca de {}", self.app_title()),
+        }
+    }
+
+    pub fn menu_hide(self) -> String {
+        match self.0 {
+            Language::English => format!("Hide {}", self.app_title()),
+            Language::Spanish => format!("Ocultar {}", self.app_title()),
+        }
+    }
+
+    pub fn menu_quit(self) -> String {
+        match self.0 {
+            Language::English => format!("Quit {}", self.app_title()),
+            Language::Spanish => format!("Salir de {}", self.app_title()),
         }
     }
 

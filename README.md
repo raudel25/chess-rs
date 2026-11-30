@@ -44,6 +44,34 @@ cargo run --release
 
 Los motores piensan en otro hilo, así que la ventana nunca se congela. La configuración se guarda entre sesiones.
 
+### Menús
+
+En macOS los menús (*Partida* y *Ver*) están en la barra de menús del sistema, con atajos: `⌘N` nueva partida, `⌘↩` empezar, `⌘Z` deshacer, `⌘P` pausar, `⌘S` guardar PGN, `⌘O` cargar, `⌘⇧C` copiar PGN y `⌘Q` salir. En Linux están dentro de la ventana (⚙ Opciones y 📄 Partida).
+
+## Instalación
+
+### macOS
+
+```sh
+./scripts/bundle-macos.sh            # crea target/release/bundle/Chess.app
+./scripts/bundle-macos.sh --install  # y lo copia a ~/Applications
+```
+
+El `.app` incluye el icono, el nombre localizado y una firma ad-hoc: funciona en el Mac donde se compila. En otro Mac, macOS pedirá confirmación la primera vez, porque no está firmado con un certificado de desarrollador.
+
+### Linux
+
+```sh
+./scripts/install-linux.sh              # binario, iconos y entrada en el menú de aplicaciones (~/.local)
+./scripts/install-linux.sh --uninstall
+```
+
+`PREFIX` cambia el destino (por ejemplo, `PREFIX=/usr/local`). Para compilar hacen falta las bibliotecas de desarrollo de X11/Wayland que pide egui. En Debian/Ubuntu: `sudo apt install libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libgl1-mesa-dev`.
+
+### Icono
+
+El icono es `assets/icon.svg`. Si se modifica, los PNG se regeneran con `cargo run --release --example make_icon`.
+
 ### Stockfish
 
 Se busca en `STOCKFISH_PATH`, en el `PATH` y en las rutas habituales (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`). En macOS: `brew install stockfish`.
@@ -80,10 +108,12 @@ Posiciones tácticas (mate en 1 con cada color, mate en 2 con sacrificio de dama
 | `src/mcts.rs` | Monte Carlo Tree Search y sus niveles |
 | `src/players.rs`, `src/stockfish.rs` | Aleatorio, voraz y Stockfish por UCI |
 | `src/game.rs`, `src/pgn.rs` | Estado de la partida, fin de partida y PGN/FEN |
-| `src/ui/` | Interfaz: aplicación, tablero, traducciones (`i18n.rs`) e imágenes de las piezas |
+| `src/ui/` | Interfaz: aplicación, tablero, traducciones (`i18n.rs`), menú nativo de macOS (`native_menu.rs`) e imágenes de las piezas |
+| `assets/icon.svg`, `assets/icon/` | Icono de la aplicación y sus PNG |
+| `packaging/`, `scripts/` | `Info.plist` y `.desktop`, y los scripts de empaquetado e instalación |
 | `src/bin/match.rs` | Partidas sin interfaz |
 | `examples/eval_ab.rs` | Comparación de la evaluación actual con la clásica |
 
 ## Créditos
 
-Piezas: set de [Cburnett](https://commons.wikimedia.org/wiki/Category:SVG_chess_pieces) (Wikimedia Commons), con licencia GFDL / BSD / GPL. Reglas del ajedrez: [shakmaty](https://github.com/niklasf/shakmaty).
+Piezas e icono: set de [Cburnett](https://commons.wikimedia.org/wiki/Category:SVG_chess_pieces) (Wikimedia Commons), con licencia GFDL / BSD / GPL. Reglas del ajedrez: [shakmaty](https://github.com/niklasf/shakmaty).

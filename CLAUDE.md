@@ -34,6 +34,17 @@ Biblioteca (`src/lib.rs`) más dos binarios: la interfaz (`src/main.rs` + `src/u
 - `ui/app.rs`: fases `Setup`/`Playing`, motores en hilos, reloj, pistas (motor propio a fuerza completa), PGN/FEN y configuración persistente (`Settings` con `#[serde(default)]`).
 - `ui/board.rs`: dibujo del tablero e interacción (clic o arrastre, coronación, enroque, flechas, animaciones).
 - `ui/i18n.rs`: traducciones de la interfaz (inglés y español). Ver *i18n* más abajo.
+- `ui/native_menu.rs` (solo macOS): barra de menús nativa con `muda`.
+  - Cada acción es un `MenuAction`, y `app.rs` las ejecuta en `run_menu_action` con los mismos métodos que los menús de la ventana (`copy_fen`, `toggle_pause`…).
+  - Las marcas se sincronizan cada frame y el menú se reconstruye al cambiar de idioma.
+  - `muda` es dependencia solo de macOS, porque en Linux necesita GTK. Allí los menús siguen dentro de la ventana (`top_menus`).
+
+## Plataformas
+
+- **macOS:** `scripts/bundle-macos.sh` crea el `.app` (`packaging/macos/Info.plist`, icono `.icns` generado con `iconutil`, firma ad-hoc). Una app abierta desde Finder no tiene `LANG` ni el `PATH` de la terminal: por eso el idioma se lee de `AppleLanguages` y Stockfish se busca también en `/opt/homebrew/bin`.
+- **Linux:** `scripts/install-linux.sh` instala el binario, los iconos (`hicolor`) y `packaging/linux/chess-rs.desktop`. El app id de Wayland y el `StartupWMClass` son `chess-rs` (`APP_ID` en `main.rs`); si cambian, hay que cambiar también el `.desktop`.
+  - No hay máquina Linux para probar. Como mínimo, comprueba que compila: `cargo check --release --target x86_64-unknown-linux-gnu --all-targets`.
+- **Icono:** la fuente es `assets/icon.svg`. Los PNG de `assets/icon/` se generan con `cargo run --release --example make_icon`.
 
 ## i18n
 

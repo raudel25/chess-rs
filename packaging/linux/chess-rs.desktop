@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Chess
+Name[es]=Ajedrez
+GenericName=Chess game
+GenericName[es]=Juego de ajedrez
+Comment=Chess with MiniMax, MCTS and Stockfish engines
+Comment[es]=Ajedrez con motores MiniMax, MCTS y Stockfish
+Exec=chess-rs
+Icon=chess-rs
+Terminal=false
+Categories=Game;BoardGame;
+Keywords=chess;ajedrez;minimax;mcts;stockfish;
+StartupWMClass=chess-rs

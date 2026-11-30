@@ -14,6 +14,14 @@ egui_extras = { version = "0.32", features = ["svg"] }
 rand = "0.9"
 serde = { version = "1", features = ["derive"] }
 
+# native menu bar (only on macOS: on Linux muda needs GTK, so the menus stay inside the window)
+[target.'cfg(target_os = "macos")'.dependencies]
+muda = { version = "0.19", default-features = false }
+
+[dev-dependencies]
+# renders the application icon from its SVG (examples/make_icon.rs)
+resvg = "0.45"
+
 [profile.release]
 opt-level = 3
 lto = "thin"

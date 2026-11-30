@@ -5,6 +5,10 @@ Cambios notables del proyecto. Formato basado en [Keep a Changelog](https://keep
 ## [Sin publicar]
 
 ### Añadido
+- **Menú nativo de macOS** (Partida, Ver, Ventana) con atajos de teclado. En Linux los menús siguen dentro de la ventana.
+- **Icono de la aplicación** (`assets/icon.svg`: caballo Cburnett sobre un tablero de madera) en la ventana, el Dock y el lanzador. El ejemplo `make_icon` genera los PNG.
+- **Empaquetado:** `scripts/bundle-macos.sh` crea `Chess.app` (Info.plist, `.icns`, firma ad-hoc) y `scripts/install-linux.sh` instala el binario, los iconos y la entrada `.desktop`.
+- El título de la ventana sigue el idioma.
 - **Interfaz en inglés y español** (⚙ Opciones → Idioma). Por defecto, el idioma del sistema; una configuración guardada de una versión anterior se mantiene en español.
 - Errores tipados `PgnError` y `StockfishError` en la biblioteca, para que la interfaz los traduzca.
 - **Preparación de la partida:** al abrir o al pulsar *Nueva*, la partida espera en la posición inicial hasta pulsar **▶ Empezar**, para poder configurarlo todo antes de que mueva un motor.

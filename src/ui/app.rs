@@ -19,6 +19,8 @@ use shakmaty::{Color, Move, Piece, Position, Role};
 
 use super::board::{self, BoardOptions, BoardState, BoardTheme};
 use super::i18n::{Language, Tr};
+#[cfg(target_os = "macos")]
+use super::native_menu::{MenuAction, MenuState, NativeMenu};
 
 /// Minimum pause before an engine moves when playing against a human.
 const MIN_ENGINE_DELAY: Duration = Duration::from_millis(350);
@@ -240,6 +242,11 @@ pub struct ChessApp {
     /// Full-strength engine for hints, independent of the players.
     hint_engine: SharedEngine,
     io: IoDialog,
+    /// Window title currently shown (it follows the language).
+    title: String,
+    /// Native menu bar (macOS); elsewhere the menus are drawn inside the window.
+    #[cfg(target_os = "macos")]
+    native_menu: Option<NativeMenu>,
     error: Option<String>,
     notice: Option<String>,
     scroll_moves: bool,
@@ -362,11 +369,18 @@ impl ChessApp {
             hint_job: None,
             hint_engine: Arc::new(Mutex::new(Box::new(MiniMaxEngine::new()))),
             io: IoDialog::default(),
+            title: String::new(),
+            #[cfg(target_os = "macos")]
+            native_menu: None,
             error: None,
             notice: None,
             scroll_moves: false,
         };
         app.new_game();
+        #[cfg(target_os = "macos")]
+        {
+            app.native_menu = Some(NativeMenu::install(&cc.egui_ctx, app.menu_state()));
+        }
         app
     }
 
@@ -868,10 +882,7 @@ impl ChessApp {
             if self.engines.iter().any(Option::is_some) || self.settings.time_mode == TimeMode::Clock {
                 let text = if self.paused { tr.resume() } else { tr.pause() };
                 if ui.add(full(text)).clicked() {
-                    self.paused = !self.paused;
-                    if self.paused {
-                        self.cancel_job();
-                    }
+                    self.toggle_pause();
                 }
             }
         }
@@ -1104,14 +1115,11 @@ impl ChessApp {
             });
             ui.menu_button(tr.game_menu(), |ui| {
                 if ui.button(tr.copy_fen()).clicked() {
-                    let ply = self.view_ply.unwrap_or(self.game.ply());
-                    ui.ctx().copy_text(pgn::to_fen(self.game.position_at(ply)));
-                    self.notice = Some(tr.fen_copied().into());
+                    self.copy_fen(ui.ctx());
                     ui.close();
                 }
                 if ui.button(tr.copy_pgn()).clicked() {
-                    ui.ctx().copy_text(self.pgn_text());
-                    self.notice = Some(tr.pgn_copied().into());
+                    self.copy_pgn(ui.ctx());
                     ui.close();
                 }
                 if ui.button(tr.save_pgn()).on_hover_text(games_dir().display().to_string()).clicked() {
@@ -1120,11 +1128,86 @@ impl ChessApp {
                 }
                 ui.separator();
                 if ui.button(tr.load_menu()).clicked() {
-                    self.io = IoDialog { open: true, ..Default::default() };
+                    self.open_load_dialog();
                     ui.close();
                 }
             });
         });
+    }
+
+    fn toggle_pause(&mut self) {
+        let can_pause = self.engines.iter().any(Option::is_some) || self.settings.time_mode == TimeMode::Clock;
+        if self.phase != Phase::Playing || self.ending().is_some() || !can_pause {
+            return;
+        }
+        self.paused = !self.paused;
+        if self.paused {
+            self.cancel_job();
+        }
+    }
+
+    fn copy_fen(&mut self, ctx: &egui::Context) {
+        let ply = self.view_ply.unwrap_or(self.game.ply());
+        ctx.copy_text(pgn::to_fen(self.game.position_at(ply)));
+        self.notice = Some(self.settings.tr().fen_copied().into());
+    }
+
+    fn copy_pgn(&mut self, ctx: &egui::Context) {
+        ctx.copy_text(self.pgn_text());
+        self.notice = Some(self.settings.tr().pgn_copied().into());
+    }
+
+    fn open_load_dialog(&mut self) {
+        self.io = IoDialog { open: true, ..Default::default() };
+    }
+
+    #[cfg(target_os = "macos")]
+    fn menu_state(&self) -> MenuState {
+        MenuState {
+            language: self.settings.language.unwrap_or(Language::English),
+            theme: self.settings.theme,
+            coordinates: self.settings.show_coordinates,
+            legal_moves: self.settings.show_legal_moves,
+            eval_bar: self.settings.show_eval_bar,
+            engine_arrow: self.settings.show_engine_arrow,
+        }
+    }
+
+    /// Runs what the user asked for from the native menu bar.
+    #[cfg(target_os = "macos")]
+    fn run_menu_action(&mut self, action: MenuAction, ctx: &egui::Context) {
+        match action {
+            MenuAction::NewGame => self.new_game(),
+            MenuAction::Start => {
+                if self.phase == Phase::Setup && self.ending().is_none() {
+                    self.start_game();
+                }
+            }
+            // Cmd+Z inside the load dialog's text field is for the text, not for the game
+            MenuAction::Undo => {
+                if self.game.ply() > 0 && !ctx.wants_keyboard_input() {
+                    self.undo();
+                }
+            }
+            MenuAction::Hint => {
+                if self.human_to_move() {
+                    self.request_hint(ctx);
+                }
+            }
+            MenuAction::TogglePause => self.toggle_pause(),
+            MenuAction::Flip => self.settings.flipped = !self.settings.flipped,
+            MenuAction::CopyFen => self.copy_fen(ctx),
+            MenuAction::CopyPgn => self.copy_pgn(ctx),
+            MenuAction::SavePgn => self.save_pgn(),
+            MenuAction::Load => self.open_load_dialog(),
+            MenuAction::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            MenuAction::Language(language) => self.settings.language = Some(language),
+            MenuAction::Theme(theme) => self.settings.theme = theme,
+            MenuAction::ToggleCoordinates => self.settings.show_coordinates ^= true,
+            MenuAction::ToggleLegalMoves => self.settings.show_legal_moves ^= true,
+            MenuAction::ToggleEvalBar => self.settings.show_eval_bar ^= true,
+            MenuAction::ToggleEngineArrow => self.settings.show_engine_arrow ^= true,
+        }
     }
 
     fn io_dialog(&mut self, ctx: &egui::Context) {
@@ -1291,13 +1374,33 @@ impl eframe::App for ChessApp {
         egui::CentralPanel::default()
             .frame(Frame::new().fill(APP_BG).inner_margin(Margin::same(18)))
             .show(ctx, |ui| {
-                // the menus take their own row and the board goes below
-                self.top_menus(ui);
-                ui.add_space(8.0);
+                // on macOS the menus are in the system menu bar; elsewhere they take their own
+                // row inside the window and the board goes below
+                if !cfg!(target_os = "macos") {
+                    self.top_menus(ui);
+                    ui.add_space(8.0);
+                }
                 self.board_area(ui);
             });
 
         self.io_dialog(ctx);
+
+        let title = self.settings.tr().app_title();
+        if self.title != title {
+            self.title = title.to_string();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(self.title.clone()));
+        }
+
+        #[cfg(target_os = "macos")]
+        if let Some(menu) = &self.native_menu {
+            for action in menu.actions() {
+                self.run_menu_action(action, ctx);
+            }
+            let state = self.menu_state();
+            if let Some(menu) = &mut self.native_menu {
+                menu.sync(state);
+            }
+        }
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
