@@ -105,9 +105,9 @@ texts! {
     start: "▶  Start", "▶  Empezar";
     new: "⟲  New", "⟲  Nueva";
     new_help: "New game (Ctrl+N)", "Nueva partida (Ctrl+N)";
-    undo: "↶  Undo", "↶  Deshacer";
+    undo: "↩  Undo", "↩  Deshacer";
     undo_help: "Undo (Ctrl+Z)", "Deshacer (Ctrl+Z)";
-    flip: "⇅  Flip", "⇅  Girar";
+    flip: "🔃  Flip", "🔃  Girar";
     flip_help: "Flip the board (F)", "Girar el tablero (F)";
     hint: "💡  Hint", "💡  Pista";
     hint_busy: "💡  Finding a hint…", "💡  Buscando pista…";
@@ -155,7 +155,7 @@ texts! {
     game_restored: "Previous game restored. Press Start to continue.", "Partida anterior restaurada. Pulsa Empezar para continuar.";
     // puzzles
     mode_play: "♟  Play", "♟  Jugar";
-    mode_puzzles: "🧩  Puzzles", "🧩  Problemas";
+    mode_puzzles: "🎯  Puzzles", "🎯  Problemas";
     puzzle_correct: "Correct! Keep going.", "¡Correcto! Sigue.";
     puzzle_wrong: "Not the best move. Try again.", "No es la mejor jugada. Inténtalo otra vez.";
     puzzle_solved: "Solved!", "¡Resuelto!";
@@ -476,6 +476,21 @@ mod tests {
         // texts that must differ between languages (units and symbols may be equal)
         let spanish_differs = ALL_TEXTS.iter().filter(|(_, en, es)| en != es).count();
         assert!(spanish_differs > ALL_TEXTS.len() * 9 / 10);
+    }
+
+    /// egui's proportional fonts lack many symbols (`↶`, `⇅`, `🧩`…), which are drawn as `□`.
+    #[test]
+    fn every_text_has_glyphs_in_the_default_fonts() {
+        use eframe::egui::{FontDefinitions, FontId};
+        use eframe::epaint::{AlphaFromCoverage, text::Fonts};
+        let fonts = Fonts::new(1.0, 2048, AlphaFromCoverage::default(), FontDefinitions::default());
+        let font = FontId::proportional(14.0);
+        for (name, en, es) in ALL_TEXTS {
+            for text in [en, es] {
+                let missing: String = text.chars().filter(|&c| !fonts.has_glyph(&font, c)).collect();
+                assert!(missing.is_empty(), "{name}: no glyph for {missing:?}");
+            }
+        }
     }
 
     #[test]

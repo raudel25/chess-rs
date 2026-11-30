@@ -7,6 +7,9 @@ Notable changes to the project. The format is based on [Keep a Changelog](https:
 ### Changed
 - The release commit on `develop` is marked `[skip ci]`: the release workflow on `main` already runs the tests, so they no longer run twice per release.
 
+### Fixed
+- The *Undo*, *Flip* and *Puzzles* buttons showed `□` instead of their icon: egui's fonts have no glyph for `↶`, `⇅` or `🧩`. They now use `↩`, `🔃` and `🎯`, and a test checks that every interface text can be drawn with the default fonts.
+
 ## [0.2.0] - 2026-11-29
 
 ### Added
