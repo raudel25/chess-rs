@@ -4,6 +4,9 @@ Notable changes to the project. The format is based on [Keep a Changelog](https:
 
 ## [Unreleased]
 
+### Changed
+- The release commit on `develop` is marked `[skip ci]`: the release workflow on `main` already runs the tests, so they no longer run twice per release.
+
 ## [0.2.0] - 2026-11-29
 
 ### Added

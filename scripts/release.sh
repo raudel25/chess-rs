@@ -65,7 +65,8 @@ perl -0pi -e "s/^## \[Unreleased\]\n/## [Unreleased]\n\n## [$new] - $today\n/m" 
 cargo update -p chess-rs --offline --quiet
 cargo test --release --offline --quiet
 
-git commit -q -am "Release v$new"
+# [skip ci]: the push to develop must not run CI; the release workflow on main tests the same code
+git commit -q -am "Release v$new [skip ci]"
 trap - ERR
 
 git push -q origin develop

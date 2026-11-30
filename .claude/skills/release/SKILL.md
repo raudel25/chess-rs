@@ -37,8 +37,8 @@ package, and publishes the GitHub release `vX.Y.Z` with the notes of that versio
    GitHub release: it is outward facing and hard to undo. Do not run it without an explicit yes.
 
 7. **Publish.** `scripts/release.sh <version>`. It updates `Cargo.toml`, `Cargo.lock` and
-   `CHANGELOG.md`, runs the tests, commits `Release vX.Y.Z` on `develop`, merges into `main`
-   and pushes both branches.
+   `CHANGELOG.md`, runs the tests, commits `Release vX.Y.Z [skip ci]` on `develop` (the release
+   workflow already tests that code), merges into `main` and pushes both branches.
 
 8. **Follow the workflow** with `gh run watch` on the latest `release.yml` run, and report the
    result: the release URL (`gh release view vX.Y.Z --json url -q .url`) or the failing step.
