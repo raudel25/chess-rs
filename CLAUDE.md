@@ -1,86 +1,86 @@
 # CLAUDE.md
 
-Guía para trabajar en este repositorio con Claude Code.
+Guide for working on this repository with Claude Code.
 
-## Comandos
+## Commands
 
 ```sh
-cargo run --release                     # interfaz (default-run = chess-rs)
-cargo test --release                    # tests (unitarios + tests/tactics.rs)
-cargo build --release --all-targets     # compila también el binario match y los ejemplos
+cargo run --release                     # interface (default-run = chess-rs)
+cargo test --release                    # tests (unit tests + tests/tactics.rs)
+cargo build --release --all-targets     # also builds the match binary and the examples
 cargo run --release --bin match -- --white minimax --black mcts --games 16 --time 0.5 --threads 8
 cargo run --release --example eval_ab -- 32 0.5
 ```
 
-- Usa siempre `--release`: los tests tácticos dependen del tiempo y en debug el motor es mucho más lento.
-- Toolchain fijada a **Rust 1.87** (`rust-version` en `Cargo.toml`, edition 2024). El resolver elige versiones de dependencias compatibles con esa versión (eframe 0.32, shakmaty 0.29). No subas dependencias a versiones que exijan un compilador más nuevo.
-- La red puede ser lenta: si las dependencias ya están en caché, usa `--offline`.
+- Always use `--release`: the tactical tests depend on time and the engine is much slower in debug.
+- The toolchain is pinned to **Rust 1.87** (`rust-version` in `Cargo.toml`, edition 2024). The resolver picks dependency versions compatible with it (eframe 0.32, shakmaty 0.29, muda 0.19). Do not bump dependencies to versions that need a newer compiler.
+- The network can be slow: if the dependencies are already cached, use `--offline`. Ask before anything that downloads a lot (for example installing another target).
 
-## Arquitectura
+## Architecture
 
-Biblioteca (`src/lib.rs`) más dos binarios: la interfaz (`src/main.rs` + `src/ui/`) y `match` (`src/bin/match.rs`).
+A library (`src/lib.rs`) plus two binaries: the interface (`src/main.rs` + `src/ui/`) and `match` (`src/bin/match.rs`).
 
-- `engine.rs`: trait `Engine` (`choose`, `reset`, `set_level`), `GameContext`, `Score`, `SearchInfo`, `allocate_time`.
-  - Todo motor debe respetar `limit` y el flag `stop`.
-  - Los motores corren en otro hilo dentro de un `Arc<Mutex<Box<dyn Engine>>>`.
-- `eval.rs`: tablas PeSTO por fase, estructura de peones, pareja de alfiles, torres en columnas abiertas. `piece_value` (valores simples) solo se usa para ordenar jugadas y podar.
-- `alphabeta.rs`: negamax con iterative deepening, TT, MVV-LVA, killers, null move, extensión de jaque y quiescence con delta pruning. La evaluación es intercambiable (`with_eval`), lo que permite hacer A/B de evaluaciones.
-  - Niveles 1–9: presupuesto de nodos (`LEVELS`) + elegir al azar entre jugadas dentro de un margen (`pick_with_margin`).
-  - `root_scores` está acotado por nodos, tiempo y profundidad: sin esos límites se colgaba.
-- `mcts.rs`: arena de nodos (`Vec<Node>`). Cada expansión evalúa **todos** los hijos con quiescence. Priors PUCT, solver de mates, implicit minimax backups, reutilización del árbol entre jugadas.
-  - Niveles: límite de iteraciones + temperatura en la elección final.
-- `game.rs`: posiciones, SAN, hashes y `GameStatus` (mate, ahogado, material insuficiente, 50 jugadas, triple repetición).
-- `pgn.rs`: lectura tolerante de PGN (comentarios, variantes, NAGs, enroque con ceros) y FEN; escritura de PGN.
-- `ui/app.rs`: fases `Setup`/`Playing`, motores en hilos, reloj, pistas (motor propio a fuerza completa), PGN/FEN y configuración persistente (`Settings` con `#[serde(default)]`).
-- `ui/board.rs`: dibujo del tablero e interacción (clic o arrastre, coronación, enroque, flechas, animaciones).
-- `ui/i18n.rs`: traducciones de la interfaz (inglés y español). Ver *i18n* más abajo.
-- `ui/native_menu.rs` (solo macOS): barra de menús nativa con `muda`.
-  - Cada acción es un `MenuAction`, y `app.rs` las ejecuta en `run_menu_action` con los mismos métodos que los menús de la ventana (`copy_fen`, `toggle_pause`…).
-  - Las marcas se sincronizan cada frame y el menú se reconstruye al cambiar de idioma.
-  - `muda` es dependencia solo de macOS, porque en Linux necesita GTK. Allí los menús siguen dentro de la ventana (`top_menus`).
+- `engine.rs`: `Engine` trait (`choose`, `reset`, `set_level`), `GameContext`, `Score`, `SearchInfo`, `allocate_time`.
+  - Every engine must respect `limit` and the `stop` flag.
+  - Engines run on another thread inside an `Arc<Mutex<Box<dyn Engine>>>`.
+- `eval.rs`: PeSTO tables per phase, pawn structure, bishop pair, rooks on open files. `piece_value` (simple values) is only used to order moves and prune.
+- `alphabeta.rs`: negamax with iterative deepening, TT, MVV-LVA, killers, null move, check extension and quiescence with delta pruning. The evaluation is pluggable (`with_eval`), which allows A/B testing of evaluations.
+  - Levels 1–9: node budget (`LEVELS`) plus a random pick among moves within a margin (`pick_with_margin`).
+  - `root_scores` is bounded by nodes, time and depth: without those limits it could hang.
+- `mcts.rs`: node arena (`Vec<Node>`). Each expansion evaluates **all** children with quiescence. PUCT priors, mate solver, implicit minimax backups, tree reuse between moves.
+  - Levels: iteration limit plus a temperature for the final choice.
+- `game.rs`: positions, SAN, hashes and `GameStatus` (mate, stalemate, insufficient material, 50 moves, threefold repetition).
+- `pgn.rs`: lenient PGN reading (comments, variations, NAGs, castling with zeros) and FEN; PGN writing.
+- `ui/app.rs`: `Setup`/`Playing` phases, engines on threads, clock, hints (own full-strength engine), PGN/FEN and persistent settings (`Settings` with `#[serde(default)]`).
+- `ui/board.rs`: board drawing and interaction (click or drag, promotion, castling, arrows, animations).
+- `ui/i18n.rs`: interface translations (English and Spanish). See *i18n* below.
+- `ui/native_menu.rs` (macOS only): native menu bar with `muda`.
+  - Each action is a `MenuAction`; `app.rs` runs them in `run_menu_action` with the same methods as the in-window menus (`copy_fen`, `toggle_pause`…).
+  - Check marks are synced every frame and the menu is rebuilt when the language changes.
+  - `muda` is a macOS-only dependency because it needs GTK on Linux. There the menus stay inside the window (`top_menus`).
 
-## Plataformas
+## Platforms
 
-- **macOS:** `scripts/bundle-macos.sh` crea el `.app` (`packaging/macos/Info.plist`, icono `.icns` generado con `iconutil`, firma ad-hoc). Una app abierta desde Finder no tiene `LANG` ni el `PATH` de la terminal: por eso el idioma se lee de `AppleLanguages` y Stockfish se busca también en `/opt/homebrew/bin`.
-- **Linux:** `scripts/install-linux.sh` instala el binario, los iconos (`hicolor`) y `packaging/linux/chess-rs.desktop`. El app id de Wayland y el `StartupWMClass` son `chess-rs` (`APP_ID` en `main.rs`); si cambian, hay que cambiar también el `.desktop`.
-  - No hay máquina Linux para probar. Como mínimo, comprueba que compila: `cargo check --release --target x86_64-unknown-linux-gnu --all-targets`.
-- **Icono:** la fuente es `assets/icon.svg`. Los PNG de `assets/icon/` se generan con `cargo run --release --example make_icon`.
+- **macOS:** `scripts/bundle-macos.sh` builds the `.app` (`packaging/macos/Info.plist`, `.icns` icon made with `iconutil`, ad-hoc signature). An app opened from Finder has neither `LANG` nor the terminal's `PATH`: that is why the language is read from `AppleLanguages` and Stockfish is also looked up in `/opt/homebrew/bin`.
+- **Linux:** `scripts/install-linux.sh` installs the binary, the icons (`hicolor`) and `packaging/linux/chess-rs.desktop`. The Wayland app id and the `StartupWMClass` are `chess-rs` (`APP_ID` in `main.rs`); if they change, the `.desktop` must change too.
+  - There is no Linux machine to test on, and the Linux compile check has not been run (it needs downloading the target, and the network is slow). When possible: `cargo check --release --target x86_64-unknown-linux-gnu --all-targets`.
+- **Icon:** the source is `assets/icon.svg`. The PNGs in `assets/icon/` are generated with `cargo run --release --example make_icon`. A rendered PNG can be opened with the Read tool to check it visually.
 
 ## i18n
 
-- La biblioteca no produce textos para el usuario: devuelve datos (`GameStatus`, `PlayerKind`) y errores tipados (`PgnError`, `StockfishError`). Su `Display` en inglés es solo para logs y la línea de comandos.
-- La interfaz traduce con `Tr` (`ui/i18n.rs`): `self.settings.tr()`.
-  - Los textos fijos se añaden a la macro `texts!` con el inglés y el español juntos, así que no puede faltar ninguna de las dos.
-  - Los textos con parámetros, o que dependen de un enum, son métodos de `Tr`.
-- Para añadir un idioma: una variante en `Language`, su columna en `texts!` y sus ramas en los métodos. El compilador señala todo lo que falta.
-- Idioma por defecto: el del sistema (`LC_ALL`/`LC_MESSAGES`/`LANG` y, en macOS, `AppleLanguages`), salvo que haya una configuración guardada de antes de la i18n, que mantiene el español.
-- El binario `match`, los ejemplos y los mensajes de los tests están en inglés.
+- The library produces no user-facing text: it returns data (`GameStatus`, `PlayerKind`) and typed errors (`PgnError`, `StockfishError`). Their English `Display` is only for logs and the command line.
+- The interface translates with `Tr` (`ui/i18n.rs`): `self.settings.tr()`.
+  - Fixed texts are added to the `texts!` macro with English and Spanish together, so neither can be missing.
+  - Texts with parameters, or that depend on an enum, are methods of `Tr`.
+- To add a language: a `Language` variant, its column in `texts!` and its arms in the methods. The compiler points out everything that is missing.
+- Default language: the system one (`LC_ALL`/`LC_MESSAGES`/`LANG` and, on macOS, `AppleLanguages`), except for settings saved before i18n existed, which keep Spanish.
+- The `match` binary, the examples and the test messages are in English.
 
-## Convenciones
+## Conventions
 
-- Comentarios, documentación del código (`///`, `//!`) y mensajes internos (`expect`, `panic!`) en **inglés**. Los textos visibles para el usuario no van en el código de la lógica: la interfaz los traduce (ver i18n).
-- **Perspectiva de las puntuaciones:**
-  - Búsqueda y `evaluate_static`: desde el jugador que mueve.
-  - Nodos del MCTS: desde el jugador que movió hacia el nodo, y el signo se invierte en cada nivel al retropropagar.
-  - Interfaz: convierte siempre a la perspectiva de las blancas.
-- **Enroque en shakmaty:** `Move::to()` devuelve la casilla de la **torre**. En la interfaz usa `destination()` (`ui/board.rs`) para la casilla final del rey.
-- Las puntuaciones de mate se ajustan por ply al guardarlas y leerlas de la TT (`to_tt` / `from_tt`).
-- Las posiciones de los tests deben ser **legales**: shakmaty rechaza las ilegales (python-chess las aceptaba en silencio y un test antiguo probaba una posición imposible).
+- Comments, code documentation (`///`, `//!`), internal messages (`expect`, `panic!`) and the project documents (README, CHANGELOG, this file) are in **English**. User-facing text does not live in the logic code: the interface translates it (see i18n).
+- **Score perspective:**
+  - Search and `evaluate_static`: from the side to move.
+  - MCTS nodes: from the player who moved into the node; the sign flips at each level during backpropagation.
+  - Interface: always converts to White's point of view.
+- **Castling in shakmaty:** `Move::to()` returns the **rook's** square. In the interface use `destination()` (`ui/board.rs`) for the king's final square.
+- Mate scores are adjusted by ply when stored in and read from the TT (`to_tt` / `from_tt`).
+- Test positions must be **legal**: shakmaty rejects illegal ones (python-chess accepted them silently, and an old test checked an impossible position).
 
-## Cómo medir cambios de fuerza
+## Measuring strength changes
 
-- Ningún cambio de motor o evaluación se da por bueno sin un A/B con partidas: `match` para motores distintos, o un ejemplo como `examples/eval_ab.rs` para dos variantes del mismo motor.
-  - Usa aperturas aleatorias (`--random-plies`) y alterna colores.
-  - Con menos de ~16 partidas hay mucho ruido.
-- En partidas de un motor contra sí mismo las diferencias se exageran.
-- Experimentos descartados (no repetirlos sin una idea nueva):
-  - **MCTS con evaluación perezosa** (priors heurísticos y solo la hoja con quiescence): ~90× más iteraciones, pero solo 9–16 % contra la expansión completa.
-  - **MCTS paralelizado por la raíz** (un árbol por hilo con ruido en los priors): 25 % contra un solo hilo.
-  - **Niveles por profundidad máxima:** cada nivel le ganaba ~95 % al anterior. Los nodos dan una gradación mucho más suave.
+- No engine or evaluation change counts as an improvement without an A/B with games: `match` for different engines, or an example like `examples/eval_ab.rs` for two variants of the same engine.
+  - Use random openings (`--random-plies`) and alternate colors.
+  - With fewer than ~16 games there is a lot of noise.
+- Engine-vs-itself games exaggerate differences.
+- Discarded experiments (do not repeat them without a new idea):
+  - **MCTS with lazy evaluation** (heuristic priors and only the leaf evaluated with quiescence): ~90× more iterations, but only 9–16 % against full expansion.
+  - **MCTS root parallelization** (one tree per thread with noise in the priors): 25 % against a single thread.
+  - **Levels by maximum depth:** each level beat the previous one ~95 % of the time. Node budgets give a much smoother progression.
 
-## Trampas del entorno (macOS + zsh)
+## Environment pitfalls (macOS + zsh)
 
-- En zsh, `set -- $var` no separa palabras: en bucles usa variables explícitas.
-- No existe `timeout`. Para detectar cuelgues, pon un vigilante dentro del propio programa.
-- No hay permiso de captura de pantalla: los cambios visuales de la interfaz los tiene que comprobar el usuario.
-- Stockfish se busca en `STOCKFISH_PATH`, el `PATH` y `/opt/homebrew/bin`.
+- In zsh, `set -- $var` does not split words: use explicit variables in loops.
+- There is no `timeout`. To detect hangs, put a watchdog inside the program itself.
+- There is no screen-capture or accessibility permission: visual changes to the interface (and the native menu) must be checked by the user.
+- Stockfish is looked up in `STOCKFISH_PATH`, the `PATH` and `/opt/homebrew/bin`.

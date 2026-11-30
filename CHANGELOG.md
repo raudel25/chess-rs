@@ -1,72 +1,72 @@
 # Changelog
 
-Cambios notables del proyecto. Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/).
+Notable changes to the project. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Sin publicar]
+## [Unreleased]
 
-### Añadido
-- **Menú nativo de macOS** (Partida, Ver, Ventana) con atajos de teclado. En Linux los menús siguen dentro de la ventana.
-- **Icono de la aplicación** (`assets/icon.svg`: caballo Cburnett sobre un tablero de madera) en la ventana, el Dock y el lanzador. El ejemplo `make_icon` genera los PNG.
-- **Empaquetado:** `scripts/bundle-macos.sh` crea `Chess.app` (Info.plist, `.icns`, firma ad-hoc) y `scripts/install-linux.sh` instala el binario, los iconos y la entrada `.desktop`.
-- El título de la ventana sigue el idioma.
-- **Interfaz en inglés y español** (⚙ Opciones → Idioma). Por defecto, el idioma del sistema; una configuración guardada de una versión anterior se mantiene en español.
-- Errores tipados `PgnError` y `StockfishError` en la biblioteca, para que la interfaz los traduzca.
-- **Preparación de la partida:** al abrir o al pulsar *Nueva*, la partida espera en la posición inicial hasta pulsar **▶ Empezar**, para poder configurarlo todo antes de que mueva un motor.
-- **Niveles 1–10** para MiniMax, MCTS y Stockfish:
-  - **MiniMax:** presupuesto de nodos (~1,7× por nivel) y errores "humanos" en los niveles bajos. Cada nivel le gana al anterior un 70–80 % en partidas del motor contra sí mismo.
-  - **MCTS:** límite de iteraciones y azar en la elección final.
-  - **Stockfish:** el nivel se traduce a su *Skill Level*.
-- **Reloj de partida** con incremento y presets (1+0, 3+2, 5+0, 5+3, 10+5, 15+10). Se pierde por tiempo salvo que el rival no pueda dar mate. Deshacer restaura los relojes.
-- **Máximo del motor por jugada** con reloj, configurable (5 s por defecto).
-- **Pausa entre jugadas** configurable cuando solo juegan motores, para poder seguir la partida. No cuenta en el reloj.
-- **Pistas:** botón 💡 o tecla `H`, que muestra una flecha con la mejor jugada.
-- **Flecha opcional** con la jugada que está pensando el motor.
-- **PGN y FEN:** copiar la FEN, copiar o guardar el PGN (en `~/Documents/chess-rs/`) y cargar una FEN o un PGN pegado. Nuevo módulo `pgn` con tests.
-- `CLAUDE.md` y este `CHANGELOG.md`.
+### Added
+- **Native macOS menu bar** (Game, View, Window) with keyboard shortcuts. On Linux the menus stay inside the window.
+- **Application icon** (`assets/icon.svg`: Cburnett knight on a wooden board) for the window, the Dock and the launcher. The `make_icon` example renders the PNGs.
+- **Packaging:** `scripts/bundle-macos.sh` builds `Chess.app` (Info.plist, `.icns`, ad-hoc signature) and `scripts/install-linux.sh` installs the binary, the icons and a `.desktop` entry.
+- The window title follows the language.
+- **English and Spanish interface** (Options → Language). The system language by default; settings saved by an earlier version keep Spanish.
+- Typed `PgnError` and `StockfishError` in the library, so the interface can translate them.
+- **Game setup:** when the app opens or *New* is pressed, the game waits in the starting position until **▶ Start** is pressed, so everything can be configured before an engine moves.
+- **Levels 1–10** for MiniMax, MCTS and Stockfish:
+  - **MiniMax:** node budget (~1.7× per level) and "human" mistakes on the low levels. Each level beats the previous one 70–80 % of the time in engine-vs-itself games.
+  - **MCTS:** iteration limit and randomness in the final choice.
+  - **Stockfish:** the level maps to its *Skill Level*.
+- **Game clock** with increment and presets (1+0, 3+2, 5+0, 5+3, 10+5, 15+10). Running out of time loses unless the opponent cannot mate. Undo restores the clocks.
+- **Engine maximum per move** with a clock, configurable (5 s by default).
+- Configurable **pause between moves** when only engines play, so the game can be followed. It does not count on the clock.
+- **Hints:** 💡 button or `H` key, which shows an arrow with the best move.
+- **Optional arrow** with the move the engine is considering.
+- **PGN and FEN:** copy the FEN, copy or save the PGN (in `~/Documents/chess-rs/`) and load a pasted FEN or PGN. New `pgn` module with tests.
+- `CLAUDE.md` and this `CHANGELOG.md`.
 
-### Cambiado
-- Comentarios, documentación del código y mensajes internos en inglés.
-- La biblioteca ya no contiene textos en español: `GameStatus` y `PlayerKind` se muestran en inglés con `Display` (para logs y la línea de comandos), y la interfaz los traduce.
-- El binario `match`, los ejemplos y los mensajes de los tests están en inglés.
-- El nivel de Stockfish usa el mismo selector 1–10 que los demás motores, en lugar de un deslizador propio de 0–20.
-- `match`: `--white-level` y `--black-level` sustituyen a `--skill`.
-- Los menús ⚙ Opciones y 📄 Partida ocupan su propia fila.
+### Changed
+- Comments, code documentation, internal messages and project documents are in English.
+- The library no longer contains Spanish text: `GameStatus` and `PlayerKind` are shown in English through `Display` (for logs and the command line), and the interface translates them.
+- The `match` binary, the examples and the test messages are in English.
+- The Stockfish level uses the same 1–10 selector as the other engines, instead of its own 0–20 slider.
+- `match`: `--white-level` and `--black-level` replace `--skill`.
+- The ⚙ Options and 📄 Game menus take their own row.
 
-### Corregido
-- Los niveles bajos del MiniMax podían quedarse pensando indefinidamente: el paso que puntúa cada jugada no tenía límite de nodos, tiempo ni profundidad. Además, si se interrumpía, elegía entre una lista parcial de jugadas.
-- Con relojes largos el motor pensaba minutos por jugada (con 60 minutos, ~2 minutos).
-- Los menús se dibujaban encima de la línea del jugador de arriba.
-- La pausa antes de que mueva un motor contaba en su reloj.
+### Fixed
+- The low MiniMax levels could keep thinking forever: the step that scores every move had no node, time or depth limit. Also, when interrupted, it chose among a partial list of moves.
+- With long clocks the engine thought for minutes per move (~2 minutes with 60 minutes).
+- The menus were drawn over the top player's line.
+- The pause before an engine moves counted on its clock.
 
 ## 2026-11-29
 
-### Añadido
-- Evaluación por fases con tablas PeSTO, estructura de peones (pasados, doblados, aislados), pareja de alfiles y torres en columnas abiertas. Gana un 83 % al MiniMax con la evaluación clásica y un 81 % al MCTS. El ejemplo `eval_ab` reproduce la comparación.
-- Test de que los motores juegan en una posición que aparece por segunda vez.
-- `cargo run` abre la interfaz por defecto.
+### Added
+- Phased evaluation with PeSTO tables, pawn structure (passed, doubled, isolated), bishop pair and rooks on open files. It scores 83 % against MiniMax with the classic evaluation and 81 % with MCTS. The `eval_ab` example reproduces the comparison.
+- Test that engines move in a position that appears for the second time.
+- `cargo run` opens the interface by default.
 
-### Cambiado
-- MiniMax: si se acaba el tiempo a mitad de un nivel, aprovecha las jugadas ya analizadas que superen a la mejor anterior. Además, estima el coste del siguiente nivel y no lo empieza si no va a poder aprovecharlo.
+### Changed
+- MiniMax: when time runs out in the middle of a depth, it uses the already searched moves that beat the previous best. It also estimates the cost of the next depth and does not start it if it could not use it.
 
-### Notas
-- Se probaron y descartaron dos mejoras del MCTS:
-  - **Evaluación perezosa:** ~90× más iteraciones, pero jugaba peor.
-  - **Paralelización por la raíz:** perdía contra un solo hilo.
+### Notes
+- Two MCTS improvements were tried and discarded:
+  - **Lazy evaluation:** ~90× more iterations, but it played worse.
+  - **Root parallelization:** it lost against a single thread.
 
-  Los detalles están en `CLAUDE.md`.
+  The details are in `CLAUDE.md`.
 
 ## 2026-11-28
 
-### Añadido
-- Port a Rust del proyecto [Chess](https://github.com/raudel25/Chess) (Python + pygame).
-- **Motores:**
-  - Aleatorio y voraz.
-  - MiniMax (negamax alfa-beta con iterative deepening, tabla de transposición, quiescence, null move y extensión de jaque).
-  - MCTS (evaluación por quiescence, priors PUCT, solver de mates e implicit minimax backups).
-  - Stockfish por UCI.
-- **Interfaz en egui:**
-  - Panel de jugadores y tiempo.
-  - Tablero con clic o arrastre, jugadas legales, coronación, enroque y animaciones.
-  - Barra de evaluación, piezas capturadas y lista de jugadas navegable.
-  - Motores en otro hilo y configuración persistente.
-- Binario `match` para partidas sin interfaz y tests tácticos.
+### Added
+- Rust port of the [Chess](https://github.com/raudel25/Chess) project (Python + pygame).
+- **Engines:**
+  - Random and greedy.
+  - MiniMax (alpha-beta negamax with iterative deepening, transposition table, quiescence, null move and check extension).
+  - MCTS (quiescence evaluation, PUCT priors, mate solver and implicit minimax backups).
+  - Stockfish over UCI.
+- **egui interface:**
+  - Players and time panel.
+  - Board with click or drag, legal moves, promotion, castling and animations.
+  - Evaluation bar, captured pieces and a navigable move list.
+  - Engines on another thread and persistent settings.
+- `match` binary for games without the interface, and tactical tests.

@@ -1,90 +1,92 @@
 # chess-rs
 
-Ajedrez en Rust con interfaz gráfica ([egui](https://github.com/emilk/egui)) y varios motores:
+Chess in Rust with a graphical interface ([egui](https://github.com/emilk/egui)) and several engines:
 
-| Jugador | Descripción |
+| Player | Description |
 |---|---|
-| Humano | Mueve con clic o arrastrando la pieza |
-| Aleatorio | Jugada legal al azar |
-| Voraz | Mejor evaluación a profundidad 1 |
-| MiniMax | Negamax con poda alfa-beta, iterative deepening, tabla de transposición, quiescence search, null move y extensión de jaque. Aprovecha el nivel de búsqueda incompleto y no empieza uno que no le dé tiempo a aprovechar |
-| MCTS | Monte Carlo Tree Search con evaluación por quiescence, priors PUCT, solver de mates e *implicit minimax backups* |
-| Stockfish | Motor externo por UCI (hay que tenerlo instalado) |
+| Human | Moves by clicking or dragging the piece |
+| Random | Random legal move |
+| Greedy | Best evaluation at depth 1 |
+| MiniMax | Negamax with alpha-beta pruning, iterative deepening, transposition table, quiescence search, null move and check extension. It uses an unfinished search depth and does not start one it would not have time to use |
+| MCTS | Monte Carlo Tree Search with quiescence evaluation, PUCT priors, a mate solver and *implicit minimax backups* |
+| Stockfish | External engine over UCI (it must be installed) |
 
-Es el port a Rust de [Chess](https://github.com/raudel25/Chess) (Python + pygame). Los cambios de cada versión están en [CHANGELOG.md](CHANGELOG.md).
+It is the Rust port of [Chess](https://github.com/raudel25/Chess) (Python + pygame). The changes of each version are in [CHANGELOG.md](CHANGELOG.md).
 
-### Evaluación
+The interface is available in English and Spanish.
 
-Todos los motores propios usan la misma evaluación estática (`src/eval.rs`):
+### Evaluation
 
-- Tablas [PeSTO](https://www.chessprogramming.org/PeSTO%27s_Evaluation_Function) de medio juego y final, mezcladas según el material que queda.
-- Estructura de peones: peones pasados (según su fila), doblados y aislados.
-- Pareja de alfiles y torres en columnas abiertas o semiabiertas.
+All the built-in engines share the same static evaluation (`src/eval.rs`):
 
-Contra la evaluación clásica anterior (material + una tabla por pieza) gana un 83 % de las partidas con el mismo motor: `cargo run --release --example eval_ab -- 32 0.5`.
+- [PeSTO](https://www.chessprogramming.org/PeSTO%27s_Evaluation_Function) middlegame and endgame tables, blended according to the material left.
+- Pawn structure: passed pawns (by rank), doubled and isolated pawns.
+- Bishop pair and rooks on open or half-open files.
 
-## Uso
+Against the previous classic evaluation (material + one table per piece) it wins 83 % of the games with the same engine: `cargo run --release --example eval_ab -- 32 0.5`.
 
-Requiere Rust 1.87 o posterior.
+## Usage
+
+Requires Rust 1.87 or later.
 
 ```sh
 cargo run --release
 ```
 
-- **Preparación:** al abrir o al pulsar *Nueva* la partida queda en preparación: eliges jugadores, niveles y control de tiempo, y nadie mueve hasta pulsar **▶ Empezar**.
-- **Niveles 1–10** para MiniMax, MCTS y Stockfish; el 10 es la fuerza completa. En el MiniMax cada nivel analiza ~1,7× más posiciones que el anterior y los niveles bajos cometen errores "humanos" (eligen entre jugadas casi tan buenas como la mejor). Medido en partidas del motor contra sí mismo, cada nivel le gana al anterior un 70–80 %.
-- **Tiempo:** tiempo fijo por jugada para los motores, o **reloj** de partida con incremento (1+0, 3+2, 5+3, 10+5…) para los dos jugadores. Quien se queda sin tiempo pierde. Con reloj, el motor reparte su tiempo pero nunca piensa más que un máximo por jugada configurable (5 s por defecto).
-- **Solo motores:** una *pausa entre jugadas* configurable (1 s por defecto) permite seguir la partida; esa pausa no cuenta en el reloj.
-- **Pistas:** el botón 💡 (o `H`) dibuja una flecha con la mejor jugada. Opcionalmente, una flecha azul muestra la jugada que está pensando el motor (⚙ Opciones).
-- **Partida (📄):** copiar la FEN de la posición, copiar o guardar la partida en PGN (en `~/Documents/chess-rs/`) y cargar una FEN o un PGN pegado.
-- **Lista de jugadas:** haz clic en una jugada para revisar esa posición.
-- **Opciones (⚙):** idioma (español o inglés), tema del tablero, coordenadas, jugadas legales, barra de evaluación y flecha del motor.
-- **Idioma:** la interfaz está en español e inglés. La primera vez usa el idioma del sistema; si ya tenías una configuración guardada de una versión anterior, se mantiene en español.
-- **Atajos:** `←`/`→` navegar, `↑`/`↓` inicio/final, `F` girar, `H` pista, `Ctrl+Z` deshacer, `Ctrl+N` nueva partida.
+- **Setup:** when the app opens or *New* is pressed, the game waits in a setup phase: you choose players, levels and time control, and nobody moves until you press **▶ Start**.
+- **Levels 1–10** for MiniMax, MCTS and Stockfish; 10 is full strength. In MiniMax each level searches ~1.7× more positions than the previous one, and the low levels make "human" mistakes (they pick among moves almost as good as the best). Measured in engine-vs-itself games, each level beats the previous one 70–80 % of the time.
+- **Time:** a fixed time per move for the engines, or a game **clock** with increment (1+0, 3+2, 5+3, 10+5…) for both players. Running out of time loses. With a clock, the engine spreads its time but never thinks longer than a configurable maximum per move (5 s by default).
+- **Engines only:** a configurable *pause between moves* (1 s by default) lets you follow the game; the pause does not count on the clock.
+- **Hints:** the 💡 button (or `H`) draws an arrow with the best move. Optionally, a blue arrow shows the move the engine is considering (Options).
+- **Game (📄):** copy the FEN of the position, copy or save the game as PGN (in `~/Documents/chess-rs/`) and load a pasted FEN or PGN.
+- **Move list:** click a move to review that position.
+- **Options (⚙):** language (English or Spanish), board theme, coordinates, legal moves, evaluation bar and engine arrow.
+- **Language:** the first time, the system language is used; settings saved by a version older than the translations keep Spanish, which was the only language then.
+- **Shortcuts:** `←`/`→` navigate, `↑`/`↓` first/last, `F` flip, `H` hint, `Ctrl+Z` undo, `Ctrl+N` new game.
 
-Los motores piensan en otro hilo, así que la ventana nunca se congela. La configuración se guarda entre sesiones.
+The engines think on another thread, so the window never freezes. Settings are kept between sessions.
 
-### Menús
+### Menus
 
-En macOS los menús (*Partida* y *Ver*) están en la barra de menús del sistema, con atajos: `⌘N` nueva partida, `⌘↩` empezar, `⌘Z` deshacer, `⌘P` pausar, `⌘S` guardar PGN, `⌘O` cargar, `⌘⇧C` copiar PGN y `⌘Q` salir. En Linux están dentro de la ventana (⚙ Opciones y 📄 Partida).
+On macOS the menus (*Game* and *View*) are in the system menu bar, with shortcuts: `⌘N` new game, `⌘↩` start, `⌘Z` undo, `⌘P` pause, `⌘S` save PGN, `⌘O` load, `⌘⇧C` copy PGN and `⌘Q` quit. On Linux they are inside the window (⚙ Options and 📄 Game).
 
-## Instalación
+## Installation
 
 ### macOS
 
 ```sh
-./scripts/bundle-macos.sh            # crea target/release/bundle/Chess.app
-./scripts/bundle-macos.sh --install  # y lo copia a ~/Applications
+./scripts/bundle-macos.sh            # builds target/release/bundle/Chess.app
+./scripts/bundle-macos.sh --install  # and copies it to ~/Applications
 ```
 
-El `.app` incluye el icono, el nombre localizado y una firma ad-hoc: funciona en el Mac donde se compila. En otro Mac, macOS pedirá confirmación la primera vez, porque no está firmado con un certificado de desarrollador.
+The `.app` includes the icon, the localized name and an ad-hoc signature: it runs on the Mac where it is built. On another Mac, macOS asks for confirmation the first time, because it is not signed with a developer certificate.
 
 ### Linux
 
 ```sh
-./scripts/install-linux.sh              # binario, iconos y entrada en el menú de aplicaciones (~/.local)
+./scripts/install-linux.sh              # binary, icons and application menu entry (~/.local)
 ./scripts/install-linux.sh --uninstall
 ```
 
-`PREFIX` cambia el destino (por ejemplo, `PREFIX=/usr/local`). Para compilar hacen falta las bibliotecas de desarrollo de X11/Wayland que pide egui. En Debian/Ubuntu: `sudo apt install libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libgl1-mesa-dev`.
+`PREFIX` changes the destination (for example `PREFIX=/usr/local`). Building needs the X11/Wayland development libraries egui requires. On Debian/Ubuntu: `sudo apt install libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libgl1-mesa-dev`.
 
-### Icono
+### Icon
 
-El icono es `assets/icon.svg`. Si se modifica, los PNG se regeneran con `cargo run --release --example make_icon`.
+The icon is `assets/icon.svg`. After changing it, regenerate the PNGs with `cargo run --release --example make_icon`.
 
 ### Stockfish
 
-Se busca en `STOCKFISH_PATH`, en el `PATH` y en las rutas habituales (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`). En macOS: `brew install stockfish`.
+It is looked up in `STOCKFISH_PATH`, in the `PATH` and in the usual locations (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`). On macOS: `brew install stockfish`.
 
-## Partidas sin interfaz
+## Games without the interface
 
 ```sh
 cargo run --release --bin match -- --white minimax --black mcts --games 10 --time 1 --threads 8
 ```
 
-Opciones: `--games`, `--time` (segundos por jugada), `--max-plies`, `--random-plies` (jugadas aleatorias de apertura, compartidas por cada pareja de partidas), `--threads`, `--white-level`/`--black-level` (1–10, para los motores `--white` y `--black`) y los parámetros del MCTS (`--c-puct`, `--minimax-weight`, `--value-scale`, `--prior-temperature`).
+Options: `--games`, `--time` (seconds per move), `--max-plies`, `--random-plies` (random opening moves, shared by each pair of games), `--threads`, `--white-level`/`--black-level` (1–10, for the `--white` and `--black` engines) and the MCTS parameters (`--c-puct`, `--minimax-weight`, `--value-scale`, `--prior-temperature`).
 
-Por ejemplo, para comprobar la gradación de los niveles:
+For example, to check how the levels are graded:
 
 ```sh
 cargo run --release --bin match -- --white minimax --black minimax --white-level 3 --black-level 4 --games 16 --time 0.3 --threads 8 --random-plies 4
@@ -96,24 +98,24 @@ cargo run --release --bin match -- --white minimax --black minimax --white-level
 cargo test --release
 ```
 
-Posiciones tácticas (mate en 1 con cada color, mate en 2 con sacrificio de dama, dama colgada, evitar el ahogado), límite de tiempo, simetría y términos de la evaluación, niveles, reparto del tiempo con reloj, lectura y escritura de PGN/FEN y detección de triple repetición.
+Tactical positions (mate in 1 for each color, mate in 2 with a queen sacrifice, hanging queen, avoiding stalemate), time limit, symmetry and terms of the evaluation, levels, clock time allocation, PGN/FEN reading and writing, translations and threefold repetition detection.
 
-## Estructura
+## Layout
 
-| Ruta | Contenido |
+| Path | Contents |
 |---|---|
-| `src/engine.rs` | Trait `Engine`, contexto de partida, puntuaciones y reparto del tiempo con reloj |
-| `src/eval.rs` | Evaluación estática (PeSTO + estructura de peones) |
-| `src/alphabeta.rs` | MiniMax y sus niveles |
-| `src/mcts.rs` | Monte Carlo Tree Search y sus niveles |
-| `src/players.rs`, `src/stockfish.rs` | Aleatorio, voraz y Stockfish por UCI |
-| `src/game.rs`, `src/pgn.rs` | Estado de la partida, fin de partida y PGN/FEN |
-| `src/ui/` | Interfaz: aplicación, tablero, traducciones (`i18n.rs`), menú nativo de macOS (`native_menu.rs`) e imágenes de las piezas |
-| `assets/icon.svg`, `assets/icon/` | Icono de la aplicación y sus PNG |
-| `packaging/`, `scripts/` | `Info.plist` y `.desktop`, y los scripts de empaquetado e instalación |
-| `src/bin/match.rs` | Partidas sin interfaz |
-| `examples/eval_ab.rs` | Comparación de la evaluación actual con la clásica |
+| `src/engine.rs` | `Engine` trait, game context, scores and clock time allocation |
+| `src/eval.rs` | Static evaluation (PeSTO + pawn structure) |
+| `src/alphabeta.rs` | MiniMax and its levels |
+| `src/mcts.rs` | Monte Carlo Tree Search and its levels |
+| `src/players.rs`, `src/stockfish.rs` | Random, greedy and Stockfish over UCI |
+| `src/game.rs`, `src/pgn.rs` | Game state, end of game and PGN/FEN |
+| `src/ui/` | Interface: application, board, translations (`i18n.rs`), native macOS menu (`native_menu.rs`) and piece images |
+| `assets/icon.svg`, `assets/icon/` | Application icon and its PNGs |
+| `packaging/`, `scripts/` | `Info.plist` and `.desktop`, plus the packaging and installation scripts |
+| `src/bin/match.rs` | Games without the interface |
+| `examples/eval_ab.rs` | Comparison of the current evaluation with the classic one |
 
-## Créditos
+## Credits
 
-Piezas e icono: set de [Cburnett](https://commons.wikimedia.org/wiki/Category:SVG_chess_pieces) (Wikimedia Commons), con licencia GFDL / BSD / GPL. Reglas del ajedrez: [shakmaty](https://github.com/niklasf/shakmaty).
+Pieces and icon: [Cburnett](https://commons.wikimedia.org/wiki/Category:SVG_chess_pieces) set (Wikimedia Commons), licensed GFDL / BSD / GPL. Chess rules: [shakmaty](https://github.com/niklasf/shakmaty).
