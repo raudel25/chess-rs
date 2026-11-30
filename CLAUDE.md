@@ -24,8 +24,10 @@ A library (`src/lib.rs`) plus two binaries: the interface (`src/main.rs` + `src/
   - Every engine must respect `limit` and the `stop` flag.
   - Engines run on another thread inside an `Arc<Mutex<Box<dyn Engine>>>`.
 - `eval.rs`: PeSTO tables per phase, pawn structure, bishop pair, rooks on open files. `piece_value` (simple values) is only used to order moves and prune.
-- `alphabeta.rs`: negamax with iterative deepening, TT, MVV-LVA, killers, history heuristic, PVS, late move reductions (`lmr_reduction`, from depth 3 and the 4th move, quiet moves only), null move, check extension and quiescence with delta pruning. The evaluation is pluggable (`with_eval`), which allows A/B testing of evaluations.
+- `alphabeta.rs`: negamax with iterative deepening and aspiration windows, TT, MVV-LVA, killers, history heuristic, PVS (also at the root), late move reductions (`lmr_reduction`, from depth 3 and the 4th move, quiet moves only; less in PV nodes, more when not *improving*), static exchange evaluation (`see`), adaptive null move, reverse futility, futility and late move pruning (non-PV nodes only), check extension and quiescence with delta and SEE pruning. The evaluation is pluggable (`with_eval`), which allows A/B testing of evaluations.
+  - `evals[ply]` keeps the static evaluation along the path for the *improving* flag; the root sets `evals[0]`.
   - Levels 1–9: node budget (`LEVELS`) plus a random pick among moves within a margin (`pick_with_margin`).
+  - Any search change alters what a node budget is worth: recalibrate `LEVELS` so each new level scores ~50 % against the same level of the previous search (`search_ab <games> <secs> <level>`, ≥96 games: node-limited games are fast).
   - `root_scores` is bounded by nodes, time and depth: without those limits it could hang.
 - `mcts.rs`: node arena (`Vec<Node>`). Each expansion evaluates **all** children with quiescence. PUCT priors, mate solver, implicit minimax backups, tree reuse between moves.
   - Levels: iteration limit plus a temperature for the final choice.
@@ -83,11 +85,14 @@ A library (`src/lib.rs`) plus two binaries: the interface (`src/main.rs` + `src/
 
 ## Measuring strength changes
 
+- **Absolute strength:** `match --white minimax --black stockfish --stockfish-elo N --games 40 --time 0.5 --threads 10 --random-plies 4` at two ratings around the expected one. At 0.5 s per move MiniMax measured ~2450 before aspiration/pruning/SEE and ~2600 after (26 % against 2800, 9 % against 3000). It is Stockfish's `UCI_Elo` scale (engine lists), not FIDE.
 - No engine or evaluation change counts as an improvement without an A/B with games: `match` for different engines, or an example like `examples/eval_ab.rs` for two variants of the same engine.
   - Use random openings (`--random-plies`) and alternate colors.
   - With fewer than ~16 games there is a lot of noise.
 - Engine-vs-itself games exaggerate differences.
-- `examples/search_ab.rs` keeps a frozen copy of the search before LMR (`examples/search_ab/old_alphabeta.rs`) to A/B search changes; `examples/budget_depth.rs` shows the depth each level reaches. LMR/history/PVS scored 66 % in 32 games at 0.5 s.
+- `examples/search_ab.rs` keeps a frozen copy of an earlier search (`examples/search_ab/old_alphabeta.rs`, now the search before aspiration windows, the static-eval pruning and SEE) to A/B search changes; refresh it when a change is accepted. `examples/budget_depth.rs` shows the depth each level reaches.
+  - LMR/history/PVS scored 66 % in 32 games at 0.5 s.
+  - Cumulative, 100 games at 0.2 s: aspiration + root PVS 60 %; + static-eval pruning 77 %; + SEE 82 %. Engine-vs-engine results exaggerate: against Stockfish it was +150 Elo.
 - Level gradation needs **at least ~48 games per pair**: with 16 games a 2-vs-3 pair came out 50 % and with 48 it was 84 %.
 - **Puzzles:** after regenerating them with `make_puzzles`, run `verify_puzzles` (Stockfish) and remove the reported ones: a puzzle where another move also wins is unfair.
 - Discarded experiments (do not repeat them without a new idea):

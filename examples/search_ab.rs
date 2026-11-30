@@ -1,4 +1,5 @@
-//! Current MiniMax against the MiniMax before LMR, history heuristic and PVS.
+//! Current MiniMax against a frozen copy of an earlier search (`search_ab/old_alphabeta.rs`, refreshed
+//! when a search change is accepted; it now holds the search with LMR, history and PVS).
 //! cargo run --release --example search_ab -- <games> <seconds> [level]
 
 #[path = "search_ab/old_alphabeta.rs"]

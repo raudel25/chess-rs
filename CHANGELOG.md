@@ -4,7 +4,16 @@ Notable changes to the project. The format is based on [Keep a Changelog](https:
 
 ## [Unreleased]
 
+### Added
+- **Stronger MiniMax (~2450 → ~2600 Elo at 0.5 s per move, measured against Stockfish limited by rating):**
+  - Aspiration windows and principal variation search at the root.
+  - Pruning from the static evaluation: reverse futility, futility and late move pruning, a null move reduced more the further the position is above beta, and late move reductions adjusted by node type and by whether the position is improving.
+  - Static exchange evaluation: captures that lose material are skipped in the quiescence search and ordered last.
+  - In the same time it reaches depth 15 instead of 12 in the reference position, and it scores 82 % (73-10, 17 draws) against the previous search. The `search_ab` example reproduces the comparison.
+- `match --stockfish-elo N` plays Stockfish limited to a rating (1320–3190) and the result shows the Elo difference, to measure the absolute strength of our engines.
+
 ### Changed
+- The node budgets of MiniMax levels 1–9 were recalibrated so each level plays like before (about 50 % against the same level of the previous search in 96 games).
 - The release commit on `develop` is marked `[skip ci]`: the release workflow on `main` already runs the tests, so they no longer run twice per release.
 
 ### Fixed

@@ -102,6 +102,22 @@ fn from_tt(score: i32, ply: usize) -> i32 {
     }
 }
 
+/// Late move reductions only apply from this depth on…
+const LMR_MIN_DEPTH: i32 = 3;
+/// …and to moves after this many (0-based index in the move ordering).
+const LMR_FIRST_MOVE: usize = 3;
+/// History scores are capped so they stay below the killer moves in the ordering.
+const HISTORY_ORDER_CAP: i32 = 7_999;
+/// When a history entry passes this, the whole table is halved.
+const HISTORY_LIMIT: i32 = 1_000_000;
+
+/// Plies a late quiet move is reduced by: grows with the depth and the move's position in the
+/// ordering (logarithmic formula used by many engines).
+fn lmr_reduction(depth: i32, move_index: usize) -> i32 {
+    let r = 0.75 + (depth as f32).ln() * ((move_index + 1) as f32).ln() / 2.25;
+    (r as i32).clamp(0, depth - 2)
+}
+
 /// Maximum length of a principal variation rebuilt from the transposition table.
 const MAX_PV_LENGTH: usize = 12;
 
@@ -128,6 +144,8 @@ pub struct AlphaBeta {
     evaluate: EvalFn,
     tt: HashMap<u64, TtEntry>,
     killers: [[Option<Move>; 2]; MAX_PLY],
+    /// History heuristic: how often each quiet move caused a cutoff, by [color][from][to].
+    history: Box<[[[i32; 64]; 64]; 2]>,
     nodes: u64,
     deadline: Option<Instant>,
     stopped: bool,
@@ -151,6 +169,7 @@ impl AlphaBeta {
             evaluate: evaluate_static,
             tt: HashMap::new(),
             killers: [[None; 2]; MAX_PLY],
+            history: Box::new([[[0; 64]; 64]; 2]),
             nodes: 0,
             deadline: None,
             stopped: false,
@@ -183,6 +202,7 @@ impl AlphaBeta {
         self.stopped = false;
         self.nodes = 0;
         self.killers = [[None; 2]; MAX_PLY];
+        self.age_history();
         self.path = history.to_vec();
         if self.tt.len() > TT_MAX_ENTRIES {
             self.tt.clear();
@@ -329,11 +349,33 @@ impl AlphaBeta {
         let alpha_orig = alpha;
         let mut best_score = -INF;
         let mut best_move = None;
-        for m in moves {
+        let killers = self.killers[ply];
+        for (i, m) in moves.into_iter().enumerate() {
             let mut child = pos.clone();
             child.play_unchecked(m);
             self.path.push(h);
-            let score = -self.negamax(&child, depth - 1, -beta, -alpha, ply + 1, stop);
+            let score = if i == 0 {
+                -self.negamax(&child, depth - 1, -beta, -alpha, ply + 1, stop)
+            } else {
+                // late quiet moves are searched less deeply: with a good ordering they are rarely best
+                let quiet = !m.is_capture() && m.promotion().is_none();
+                let reduce = depth >= LMR_MIN_DEPTH
+                    && i >= LMR_FIRST_MOVE
+                    && quiet
+                    && !in_check
+                    && !child.is_check()
+                    && !killers.contains(&Some(m));
+                let r = if reduce { lmr_reduction(depth, i) } else { 0 };
+                // principal variation search: a null window only checks the move is not better
+                let mut s = -self.negamax(&child, depth - 1 - r, -alpha - 1, -alpha, ply + 1, stop);
+                if s > alpha && r > 0 {
+                    s = -self.negamax(&child, depth - 1, -alpha - 1, -alpha, ply + 1, stop);
+                }
+                if s > alpha && s < beta {
+                    s = -self.negamax(&child, depth - 1, -beta, -alpha, ply + 1, stop);
+                }
+                s
+            };
             self.path.pop();
             if self.stopped {
                 return 0;
@@ -350,6 +392,7 @@ impl AlphaBeta {
                         killers[1] = killers[0];
                         killers[0] = Some(m);
                     }
+                    self.reward_history(pos.turn(), m, depth);
                 }
                 break;
             }
@@ -484,6 +527,7 @@ impl AlphaBeta {
         self.nodes = 0;
         self.max_nodes = u64::MAX;
         self.killers = [[None; 2]; MAX_PLY];
+        self.age_history();
         self.path = history.to_vec();
         if self.tt.len() > TT_MAX_ENTRIES {
             self.tt.clear();
@@ -501,6 +545,9 @@ impl AlphaBeta {
                 };
                 found.push(result);
             }
+            // each line is searched separately, and with reductions a later line can come out
+            // slightly better than an earlier one: show them best first
+            found.sort_by_key(|&(_, score)| std::cmp::Reverse(score));
             previous = found.iter().map(|&(m, _)| m).collect();
             let analysis = Analysis {
                 depth: depth as u32,
@@ -583,8 +630,30 @@ impl AlphaBeta {
         self.nodes
     }
 
+    /// A quiet move caused a cutoff: it will be tried earlier in similar positions.
+    fn reward_history(&mut self, color: shakmaty::Color, m: Move, depth: i32) {
+        let Some(from) = m.from() else { return };
+        let entry = &mut self.history[color as usize][from.to_usize()][m.to().to_usize()];
+        *entry += depth * depth;
+        if *entry > HISTORY_LIMIT {
+            self.age_history();
+        }
+    }
+
+    /// Halves the history so recent cutoffs weigh more than old ones.
+    fn age_history(&mut self) {
+        for value in self.history.iter_mut().flatten().flatten() {
+            *value /= 2;
+        }
+    }
+
+    fn history_score(&self, color: shakmaty::Color, m: &Move) -> i32 {
+        m.from().map_or(0, |from| self.history[color as usize][from.to_usize()][m.to().to_usize()])
+    }
+
     fn ordered_moves(&self, pos: &Chess, tt_move: Option<Move>, ply: usize) -> shakmaty::MoveList {
         let killers = self.killers.get(ply).copied().unwrap_or([None; 2]);
+        let color = pos.turn();
         let mut moves = pos.legal_moves();
         moves.sort_by_cached_key(|m| {
             let score = if Some(*m) == tt_move {
@@ -596,7 +665,8 @@ impl AlphaBeta {
             } else if killers.contains(&Some(*m)) {
                 8_000
             } else {
-                0
+                // the rest of the quiet moves, by how often they caused cutoffs
+                self.history_score(color, m).min(HISTORY_ORDER_CAP)
             };
             -score
         });
