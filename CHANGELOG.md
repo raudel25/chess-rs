@@ -4,6 +4,12 @@ Notable changes to the project. The format is based on [Keep a Changelog](https:
 
 ## [Unreleased]
 
+### Added
+- **Mobile app for iOS and Android** (`mobile/`, Flutter): play against MiniMax, MCTS, Greedy or Random with a level and a time per move, or two people on the same phone (optionally turning the board every move). Pieces move by tapping or dragging and slide into place; player bars show whose turn it is, the captured pieces and the material advantage; undo, board flip, the move list and English/Spanish texts. The engines run in Rust through `flutter_rust_bridge` (`mobile/rust`).
+
+### Changed
+- The desktop interface is behind the `gui` feature (on by default), so the library builds without egui for the mobile app.
+
 ## [0.3.0] - 2026-11-30
 
 ### Added

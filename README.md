@@ -13,7 +13,7 @@ Chess in Rust with a graphical interface ([egui](https://github.com/emilk/egui))
 
 It is the Rust port of [Chess](https://github.com/raudel25/Chess) (Python + pygame). The changes of each version are in [CHANGELOG.md](CHANGELOG.md).
 
-The interface is available in English and Spanish.
+The interface is available in English and Spanish. There is also a **mobile app for iOS and Android** ([below](#mobile-app-ios-and-android)) that uses the same engines.
 
 ### Evaluation
 
@@ -106,6 +106,34 @@ The icon is `assets/icon.svg`. After changing it, regenerate the PNGs with `carg
 
 It is looked up in `STOCKFISH_PATH`, in the `PATH` and in the usual locations (`/opt/homebrew/bin`, `/usr/local/bin`, `/usr/games`). On macOS: `brew install stockfish`.
 
+## Mobile app (iOS and Android)
+
+`mobile/` is a [Flutter](https://flutter.dev) app that runs the same Rust engines on the phone through [flutter_rust_bridge](https://github.com/fzyzcjy/flutter_rust_bridge):
+
+- **Against the computer:** MiniMax, MCTS, Greedy or Random, levels 1–10 and a time per move, playing White, Black or a random colour.
+- **Two players** on the same phone, optionally turning the board towards the side to move.
+- Move by tapping or dragging; pieces slide into place. Player bars show whose turn it is, the captured pieces and the material advantage; the move list scrolls along the top. Undo, flip board and a result dialog at the end of the game.
+- English and Spanish (the system language by default). Settings are kept between sessions.
+
+Stockfish is not available on mobile (iOS does not allow starting other programs).
+
+Requirements: Flutter, Xcode (iOS) or the Android SDK and NDK (Android), plus the Rust targets and tools:
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-linux-android
+cargo install cargo-ndk
+cargo install flutter_rust_bridge_codegen --version 2.12.0   # only to regenerate the bindings
+```
+
+```sh
+cd mobile
+flutter run                            # on a connected phone, simulator or emulator
+flutter build ios --simulator --debug
+flutter build apk --release
+```
+
+The Rust side is `mobile/rust` (`api/chess.rs`), compiled during the Flutter build. After changing it, regenerate the Dart bindings with `flutter_rust_bridge_codegen generate` from `mobile/`. The library builds without the desktop interface with `--no-default-features` (the interface is the `gui` feature, on by default).
+
 ## Games without the interface
 
 ```sh
@@ -132,6 +160,8 @@ cargo run --release --bin match -- --white minimax --black stockfish --stockfish
 cargo test --release
 ```
 
+The tests of the mobile bridge (castling, promotion, undo and engine games) run with `cargo test --release` from `mobile/rust`.
+
 Tactical positions (mate in 1 for each color, mate in 2 with a queen sacrifice, hanging queen, avoiding stalemate), multi-line analysis, game review, the bundled puzzles, time limit, symmetry and terms of the evaluation, levels, clock time allocation, PGN/FEN reading and writing, sounds, translations and threefold repetition detection.
 
 ## Layout
@@ -151,6 +181,7 @@ Tactical positions (mate in 1 for each color, mate in 2 with a queen sacrifice, 
 | `assets/icon.svg`, `assets/icon/` | Application icon and its PNGs |
 | `packaging/`, `scripts/` | `Info.plist` and `.desktop`, plus the packaging and installation scripts |
 | `src/bin/match.rs` | Games without the interface |
+| `mobile/` | Mobile app (Flutter): `lib/` interface, `rust/` bridge to the library, `rust_builder/` its build glue |
 | `examples/eval_ab.rs`, `examples/search_ab.rs` | A/B of the current evaluation and search against earlier versions |
 | `examples/budget_depth.rs` | Depth reached by each level (to calibrate the levels) |
 | `examples/texel_data.rs`, `examples/texel_tune.rs` | Evaluation tuning (Texel's method) |
