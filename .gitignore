@@ -1,1 +1,5 @@
 /target
+
+# Android release signing key (see CLAUDE.md, release workflow)
+*.jks
+key.properties
