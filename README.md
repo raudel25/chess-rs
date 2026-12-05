@@ -121,6 +121,8 @@ It is looked up in `STOCKFISH_PATH`, in the `PATH` and in the usual locations (`
 
 Stockfish is not available on mobile (iOS does not allow starting other programs).
 
+Each [release](../../releases) includes the Android APK (`chess-rs-X.Y.Z-android-arm64.apk`) for 64-bit ARM phones: open it on the phone and allow installing apps from that source.
+
 Requirements: Flutter, Xcode (iOS) or the Android SDK and NDK (Android), plus the Rust targets and tools:
 
 ```sh
