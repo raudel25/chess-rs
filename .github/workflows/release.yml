@@ -113,6 +113,13 @@ jobs:
           flutter-version: 3.38.3
           channel: stable
           cache: true
+      # Gradle cannot install the pinned NDK by itself: its license is not accepted on the runner
+      - name: NDK
+        run: |
+          ndk="$(grep -oP 'ndkVersion = "\K[^"]+' android/app/build.gradle.kts)"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null || true
+          "$sdkmanager" --install "ndk;$ndk" > /dev/null
       - name: Signing key
         run: |
           if [ -z "$KEYSTORE_BASE64" ]; then
