@@ -300,11 +300,12 @@ dependencies = [
 
 [[package]]
 name = "chess-rs"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "eframe",
  "egui_extras",
  "muda",
+ "png 0.17.16",
  "rand 0.9.5",
  "resvg",
  "serde",

@@ -1,6 +1,6 @@
 [package]
 name = "chess-rs"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.87"
 default-run = "chess-rs"
@@ -9,18 +9,30 @@ license = "MIT"
 
 [dependencies]
 shakmaty = "0.29"
-eframe = { version = "0.32", default-features = false, features = ["default_fonts", "glow", "persistence", "wayland", "x11"] }
-egui_extras = { version = "0.32", features = ["svg"] }
+eframe = { version = "0.32", default-features = false, features = ["default_fonts", "glow", "persistence", "wayland", "x11"], optional = true }
+egui_extras = { version = "0.32", features = ["svg"], optional = true }
 rand = "0.9"
 serde = { version = "1", features = ["derive"] }
 
 # native menu bar (only on macOS: on Linux muda needs GTK, so the menus stay inside the window)
 [target.'cfg(target_os = "macos")'.dependencies]
-muda = { version = "0.19", default-features = false }
+muda = { version = "0.19", default-features = false, optional = true }
+
+[features]
+default = ["gui"]
+# the desktop interface; the mobile app (mobile/) uses the library without it
+gui = ["dep:eframe", "dep:egui_extras", "dep:muda"]
+
+[[bin]]
+name = "chess-rs"
+path = "src/main.rs"
+required-features = ["gui"]
 
 [dev-dependencies]
 # renders the application icon from its SVG (examples/make_icon.rs)
 resvg = "0.45"
+# opaque RGB PNGs for the iOS icons (examples/make_mobile_icons.rs)
+png = "0.17"
 
 [profile.release]
 opt-level = 3

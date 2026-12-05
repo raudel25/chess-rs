@@ -1,0 +1,30 @@
+[package]
+name = "chess_bridge"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.87"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+chess-rs = { path = "../..", default-features = false }
+flutter_rust_bridge = "=2.12.0"
+anyhow = "1"
+shakmaty = "0.29"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+
+# `flutter run` builds in debug mode: the engine is very slow without optimizations
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
