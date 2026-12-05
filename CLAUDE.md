@@ -10,11 +10,12 @@ cargo test --release                    # tests (unit tests + tests/tactics.rs)
 cargo build --release --all-targets     # also builds the match binary and the examples
 cargo run --release --bin match -- --white minimax --black mcts --games 16 --time 0.5 --threads 8
 cargo run --release --example eval_ab -- 32 0.5
+make help                               # shortcuts: desktop, mobile, install-desktop, install-mobile (DEVICE=<id|name>)
 ```
 
 - Always use `--release`: the tactical tests depend on time and the engine is much slower in debug.
 - The toolchain is pinned to **Rust 1.87** (`rust-version` in `Cargo.toml`, edition 2024). The resolver picks dependency versions compatible with it (eframe 0.32, shakmaty 0.29, muda 0.19). Do not bump dependencies to versions that need a newer compiler.
-- Mobile app (from `mobile/`): `flutter run`, `flutter build ios --simulator --debug`, `flutter build apk --debug`. After changing `mobile/rust/src/api/`, regenerate the bindings with `flutter_rust_bridge_codegen generate`. Bridge tests: `cargo test --release` in `mobile/rust`.
+- Mobile app (from `mobile/`): `flutter run`, `flutter build ios --simulator --debug`, `flutter build apk --debug --target-platform android-arm64` (without `--target-platform` it also builds armv7 and x86_64, whose Flutter engine jars are not cached and download slowly; the emulator and phones only need arm64). After changing `mobile/rust/src/api/`, regenerate the bindings with `flutter_rust_bridge_codegen generate`. Bridge tests: `cargo test --release` in `mobile/rust`.
 - The network can be slow: if the dependencies are already cached, use `--offline`. Ask before anything that downloads a lot (for example installing another target).
 
 ## Architecture
@@ -56,7 +57,7 @@ A library (`src/lib.rs`) plus two binaries: the interface (`src/main.rs` + `src/
   - `api/chess.rs`: `ChessGame` (opaque, synchronous calls) and `ChessEngine` (`choose` runs on a worker thread; it takes a `copy()` of the game so the UI never waits for a lock). Squares are 0..64 from a1; moves travel as UCI and castling as king-to-destination.
   - `lib/src/rust/` and `rust/src/frb_generated.rs` are generated: do not edit them.
 - No Stockfish (iOS cannot start processes) and no sound yet.
-- Dart: `board.dart` (tap or drag, promotion dialog), `game_screen.dart` (a game against an engine or two players, `GameMode`; `_generation` discards engine answers that arrive after undo or a new game; player bars with captured pieces), `setup_screen.dart`, `settings.dart` (`shared_preferences`), `i18n.dart` (English and Spanish, same rule as the desktop: every text in both).
+- Dart: `board.dart` (tap or drag, promotion dialog, hint arrow), `game_screen.dart` (a game against an engine or two players, `GameMode`; `_generation` discards engine answers that arrive after undo or a new game; a separate full-strength MiniMax for hints, whose answer is dropped if the FEN changed meanwhile; player bars with captured pieces), `setup_screen.dart`, `settings.dart` (`shared_preferences`), `i18n.dart` (English and Spanish, same rule as the desktop: every text in both).
 - The Gradle wrapper points to 8.14.3 because that version is already cached (the 8.14 that `flutter create` chose was a 200 MB download over a slow network). Likewise Kotlin is 2.3.10 (cached; 2.2.20 failed to download), which needs `kotlin { compilerOptions { jvmTarget } }` instead of `kotlinOptions`, and `ndkVersion` is pinned to the installed 29.0 because the 28.2 folder Flutter asks for is an empty, broken download. Check `~/.gradle/wrapper/dists`, `~/.gradle/caches/modules-2` and `~/Library/Android/sdk/ndk` before changing any of them.
 - Rust targets installed for 1.87: `aarch64-apple-ios`, `aarch64-apple-ios-sim`, `aarch64-linux-android`; plus `cargo-ndk`. The Android NDK is in `~/Library/Android/sdk/ndk`.
 - **Testing on Android (preferred, it can be driven):** the `Pixel_9_Pro` emulator (`~/Library/Android/sdk/emulator/emulator -avd Pixel_9_Pro`), then `adb install -r build/app/outputs/flutter-apk/app-debug.apk`, `adb shell am start -n io.github.raudel25.chess_rs/.MainActivity`, `adb shell input tap X Y` / `input swipe` and `adb exec-out screencap -p > shot.png` (`adb` is in `~/Library/Android/sdk/platform-tools`). Tap coordinates are device pixels: the screenshot is shown scaled down, so multiply by the factor reported with the image. Checked this way: a move by tapping, the engine's answer and undo.

@@ -13,6 +13,7 @@ const _dark = Color(0xffb58863);
 const _selectedColor = Color(0x8014551e);
 const _lastMoveColor = Color(0x66cdd26a);
 const _dot = Color(0x47000000);
+const _hintColor = Color(0xc8289646);
 
 String pieceAsset(bool white, PieceRole role) {
   final letter = switch (role) {
@@ -37,6 +38,7 @@ class ChessBoard extends StatefulWidget {
     required this.ply,
     this.lastMove,
     this.checkedKing,
+    this.hint,
   });
 
   final List<BoardPiece> pieces;
@@ -49,6 +51,9 @@ class ChessBoard extends StatefulWidget {
   final bool flipped;
   final Uint8List? lastMove;
   final int? checkedKing;
+
+  /// Suggested move (origin, destination), drawn as an arrow.
+  final List<int>? hint;
   final void Function(String uci) onMove;
   final Tr tr;
 
@@ -271,6 +276,24 @@ class _ChessBoardState extends State<ChessBoard> {
             );
           }
 
+          final hint = widget.hint;
+          if (hint != null) {
+            final half = Offset(size / 2, size / 2);
+            children.add(
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    painter: _ArrowPainter(
+                      from: _origin(hint[0], size) + half,
+                      to: _origin(hint[1], size) + half,
+                      width: size * 0.18,
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }
+
           for (final sq in targets) {
             final o = _origin(sq, size);
             final capture = _pieceOn(sq) != null;
@@ -346,4 +369,37 @@ class _ChessBoardState extends State<ChessBoard> {
       ],
     );
   }
+}
+
+/// Arrow from the centre of one square to the centre of another.
+class _ArrowPainter extends CustomPainter {
+  _ArrowPainter({required this.from, required this.to, required this.width});
+
+  final Offset from, to;
+  final double width;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final delta = to - from;
+    final length = delta.distance;
+    if (length == 0) return;
+    final dir = delta / length;
+    final normal = Offset(-dir.dy, dir.dx);
+    final headLength = width * 2.2;
+    final headWidth = width * 1.6;
+    final base = to - dir * headLength;
+    final path = Path()
+      ..moveTo((from + normal * width / 2).dx, (from + normal * width / 2).dy)
+      ..lineTo((base + normal * width / 2).dx, (base + normal * width / 2).dy)
+      ..lineTo((base + normal * headWidth).dx, (base + normal * headWidth).dy)
+      ..lineTo(to.dx, to.dy)
+      ..lineTo((base - normal * headWidth).dx, (base - normal * headWidth).dy)
+      ..lineTo((base - normal * width / 2).dx, (base - normal * width / 2).dy)
+      ..lineTo((from - normal * width / 2).dx, (from - normal * width / 2).dy)
+      ..close();
+    canvas.drawPath(path, Paint()..color = _hintColor);
+  }
+
+  @override
+  bool shouldRepaint(_ArrowPainter old) => old.from != from || old.to != to || old.width != width;
 }

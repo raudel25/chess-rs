@@ -27,6 +27,7 @@ class Tr {
   String get level => _es ? 'Nivel' : 'Level';
   String get timePerMove => _es ? 'Tiempo por jugada' : 'Time per move';
   String get undo => _es ? 'Deshacer' : 'Undo';
+  String get hint => _es ? 'Pista' : 'Hint';
   String get flip => _es ? 'Girar tablero' : 'Flip board';
   String get thinking => _es ? 'Pensando…' : 'Thinking…';
   String get yourTurn => _es ? 'Te toca' : 'Your move';

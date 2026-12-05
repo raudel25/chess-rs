@@ -33,8 +33,10 @@ The weights (`src/eval_params.rs`) were fitted with [Texel's tuning method](http
 Requires Rust 1.87 or later.
 
 ```sh
-cargo run --release
+cargo run --release    # or: make desktop
 ```
+
+`make help` lists the shortcuts to run and install the desktop and mobile apps.
 
 - **Setup:** when the app opens or *New* is pressed, the game waits in a setup phase: you choose players, levels and time control, and nobody moves until you press **▶ Start**.
 - **Levels 1–10** for MiniMax, MCTS and Stockfish; 10 is full strength. In MiniMax each level searches ~1.5× more positions than the previous one, and the low levels make "human" mistakes (they pick among moves almost as good as the best). Measured in engine-vs-itself games, each level beats the previous one 70–80 % of the time.
@@ -59,6 +61,8 @@ The engines think on another thread, so the window never freezes. Settings are k
 On macOS the menus (*Game* and *View*) are in the system menu bar, with shortcuts: `⌘N` new game, `⌘↩` start, `⌘Z` undo, `⌘P` pause, `⌘R` review the game, `⌘S` save PGN, `⌘O` load, `⌘⇧C` copy PGN and `⌘Q` quit. On Linux they are inside the window (⚙ Options and 📄 Game).
 
 ## Installation
+
+`make install-desktop` runs the script for the current system (below).
 
 ### macOS
 
@@ -112,7 +116,7 @@ It is looked up in `STOCKFISH_PATH`, in the `PATH` and in the usual locations (`
 
 - **Against the computer:** MiniMax, MCTS, Greedy or Random, levels 1–10 and a time per move, playing White, Black or a random colour.
 - **Two players** on the same phone, optionally turning the board towards the side to move.
-- Move by tapping or dragging; pieces slide into place. Player bars show whose turn it is, the captured pieces and the material advantage; the move list scrolls along the top. Undo, flip board and a result dialog at the end of the game.
+- Move by tapping or dragging; pieces slide into place. Player bars show whose turn it is, the captured pieces and the material advantage; the move list scrolls along the top. Undo, flip board, a hint (an arrow with the move full-strength MiniMax would play) and a result dialog at the end of the game.
 - English and Spanish (the system language by default). Settings are kept between sessions.
 
 Stockfish is not available on mobile (iOS does not allow starting other programs).
@@ -130,6 +134,13 @@ cd mobile
 flutter run                            # on a connected phone, simulator or emulator
 flutter build ios --simulator --debug
 flutter build apk --release
+```
+
+Or from the repository root, where `DEVICE` is an id or name from `flutter devices` (`make devices`):
+
+```sh
+make mobile DEVICE=emulator-5554           # run in debug, with hot reload
+make install-mobile DEVICE="iPhone 17"     # build and install; the first device when DEVICE is omitted
 ```
 
 The Rust side is `mobile/rust` (`api/chess.rs`), compiled during the Flutter build. After changing it, regenerate the Dart bindings with `flutter_rust_bridge_codegen generate` from `mobile/`. The library builds without the desktop interface with `--no-default-features` (the interface is the `gui` feature, on by default).

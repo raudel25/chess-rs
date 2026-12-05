@@ -11,6 +11,9 @@ import 'i18n.dart';
 import 'settings.dart';
 import 'src/rust/api/chess.dart';
 
+/// Thinking time of the hint engine, as on the desktop.
+const _hintMillis = 1500;
+
 class GameScreen extends StatefulWidget {
   const GameScreen({super.key, required this.settings});
 
@@ -30,6 +33,14 @@ class _GameScreenState extends State<GameScreen> {
   ChessGame _game = ChessGame();
   bool _thinking = false;
   bool _resultShown = false;
+
+  /// Full-strength engine for hints, independent of the opponent; created on first use.
+  ChessEngine? _hintEngine;
+  bool _hintBusy = false;
+
+  /// Suggested move (origin, destination) and the position it is for.
+  List<int>? _hint;
+  String? _hintFen;
 
   /// Increases whenever a pending engine answer must be ignored (undo, new game, leaving the screen).
   int _generation = 0;
@@ -65,6 +76,7 @@ class _GameScreenState extends State<GameScreen> {
   void dispose() {
     _generation++;
     _engine?.stop();
+    _hintEngine?.stop();
     super.dispose();
   }
 
@@ -73,6 +85,7 @@ class _GameScreenState extends State<GameScreen> {
     _outcome = _game.outcome();
     _legal = _outcome == Outcome.ongoing && _humanToMove && !_thinking ? _game.legalMoves() : const [];
     _sans = _game.sans();
+    if (_hint != null && _hintFen != _game.fen()) _hint = null;
   }
 
   void _afterMove() {
@@ -87,6 +100,7 @@ class _GameScreenState extends State<GameScreen> {
   }
 
   void _onHumanMove(String uci) {
+    _hintEngine?.stop();
     _game.play(uci: uci);
     _afterMove();
     _maybeEngineMove();
@@ -108,10 +122,32 @@ class _GameScreenState extends State<GameScreen> {
     _afterMove();
   }
 
+  bool get _canHint => _outcome == Outcome.ongoing && _humanToMove && !_thinking && !_hintBusy;
+
+  Future<void> _requestHint() async {
+    final engine = _hintEngine ??= ChessEngine(kind: EngineKind.miniMax, level: maxLevel());
+    final fen = _game.fen();
+    setState(() => _hintBusy = true);
+    final uci = await engine.choose(game: _game.copy(), millis: _hintMillis);
+    if (!mounted) return;
+    setState(() {
+      _hintBusy = false;
+      // the position may have changed while thinking (a move, undo or a new game)
+      if (uci == null || fen != _game.fen()) return;
+      for (final m in _game.legalMoves()) {
+        if (m.uci == uci) {
+          _hint = [m.from, m.to];
+          _hintFen = fen;
+        }
+      }
+    });
+  }
+
   bool get _canUndo => _twoPlayers ? _game.ply() > 0 : _game.ply() > (_humanWhite ? 0 : 1);
 
   /// Takes back one move with two players; against an engine, the user's last move and the answer.
   void _undo() {
+    _hintEngine?.stop();
     if (_thinking) {
       _generation++;
       _engine?.stop();
@@ -127,6 +163,7 @@ class _GameScreenState extends State<GameScreen> {
 
   void _newGame() {
     _generation++;
+    _hintEngine?.stop();
     _engine?.stop();
     _engine?.reset();
     setState(() {
@@ -212,6 +249,7 @@ class _GameScreenState extends State<GameScreen> {
           ply: _game.ply(),
           lastMove: _game.lastMove(),
           checkedKing: _game.checkedKing(),
+          hint: _hint,
           onMove: _onHumanMove,
           tr: tr,
         ),
@@ -282,6 +320,11 @@ class _GameScreenState extends State<GameScreen> {
           icon: Icons.swap_vert_rounded,
           label: tr.flip,
           onPressed: () => setState(() => _flipped = !_flipped),
+        ),
+        _ActionButton(
+          icon: _hintBusy ? Icons.hourglass_top_rounded : Icons.lightbulb_outline_rounded,
+          label: tr.hint,
+          onPressed: _canHint ? _requestHint : null,
         ),
         _ActionButton(icon: Icons.undo_rounded, label: tr.undo, onPressed: _canUndo ? _undo : null),
       ],
