@@ -5,9 +5,7 @@ Notable changes to the project. The format is based on [Keep a Changelog](https:
 ## [Unreleased]
 
 ### Added
-- **Mobile app for iOS and Android** (`mobile/`, Flutter): play against MiniMax, MCTS, Greedy or Random with a level and a time per move, or two people on the same phone (optionally turning the board every move). Pieces move by tapping or dragging and slide into place; player bars show whose turn it is, the captured pieces and the material advantage; undo, board flip, the move list and English/Spanish texts. The engines run in Rust through `flutter_rust_bridge` (`mobile/rust`).
-
-- **Hint in the mobile app:** an arrow with the move full-strength MiniMax would play (1.5 s of thinking, as on the desktop).
+- **Mobile app for iOS and Android** (`mobile/`, Flutter): play against MiniMax, MCTS, Greedy or Random with a level and a time per move, or two people on the same phone (optionally turning the board every move). Pieces move by tapping or dragging and slide into place; player bars show whose turn it is, the captured pieces and the material advantage; undo, board flip, a hint (an arrow with the move full-strength MiniMax would play), the move list and English/Spanish texts, with its own icon. The engines run in Rust through `flutter_rust_bridge` (`mobile/rust`).
 - **Android APK in the releases** (arm64), built by the release workflow and signed with the release key from the repository secrets.
 - **Makefile** to run and install both apps: `make desktop`, `make mobile`, `make install-desktop` and `make install-mobile`, the mobile ones on the device given by `DEVICE` (`scripts/install-mobile.sh`).
 
