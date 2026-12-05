@@ -305,6 +305,7 @@ dependencies = [
  "eframe",
  "egui_extras",
  "muda",
+ "png 0.17.16",
  "rand 0.9.5",
  "resvg",
  "serde",

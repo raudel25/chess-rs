@@ -31,6 +31,8 @@ required-features = ["gui"]
 [dev-dependencies]
 # renders the application icon from its SVG (examples/make_icon.rs)
 resvg = "0.45"
+# opaque RGB PNGs for the iOS icons (examples/make_mobile_icons.rs)
+png = "0.17"
 
 [profile.release]
 opt-level = 3

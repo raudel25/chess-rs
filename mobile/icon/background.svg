@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Android adaptive icon, background layer (108dp canvas): the board. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="0.55" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0.18"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="512" height="512" fill="#b58863"/>
+  <rect x="512" y="0" width="512" height="512" fill="#f0d9b5"/>
+  <rect x="0" y="512" width="512" height="512" fill="#f0d9b5"/>
+  <rect x="512" y="512" width="512" height="512" fill="#b58863"/>
+  <rect x="0" y="0" width="1024" height="1024" fill="url(#gloss)"/>
+</svg>
